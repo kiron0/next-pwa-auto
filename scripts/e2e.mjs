@@ -13,12 +13,11 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const NEXT_CLI = 'node_modules/next/dist/bin/next';
 const NEXT_VERSION = process.env.NEXT_VERSION ?? 'latest';
 const PACKAGE_SPEC = process.env.PACKAGE_SPEC;
-const CASES = [
-  { example: 'app-router', bundler: 'turbopack' },
-  { example: 'app-router', bundler: 'webpack' },
-  { example: 'pages-router', bundler: 'turbopack' },
-  { example: 'pages-router', bundler: 'webpack' },
-];
+const NEXT_MAJOR = Number.parseInt(NEXT_VERSION, 10) || 16;
+const BUNDLERS = NEXT_MAJOR < 16 ? ['webpack'] : ['turbopack', 'webpack'];
+const CASES = ['app-router', 'pages-router'].flatMap((example) =>
+  BUNDLERS.map((bundler) => ({ example, bundler }))
+);
 
 const run = promisify(execFile);
 
@@ -45,9 +44,9 @@ async function prepare(workspace, packageSpec) {
     recursive: true,
     filter: (source) => !/node_modules|\.next/.test(path.relative(ROOT, source)),
   });
-  await run('npm', ['install', '--no-audit', '--no-fund', `next@${NEXT_VERSION}`, packageSpec], {
-    cwd: base,
-  });
+  const packages = [`next@${NEXT_VERSION}`, packageSpec];
+  if (NEXT_MAJOR < 15) packages.push('react@18', 'react-dom@18', '@types/react@18');
+  await run('npm', ['install', '--no-audit', '--no-fund', ...packages], { cwd: base });
   return path.join(base, 'node_modules');
 }
 
@@ -62,11 +61,23 @@ async function build({ example, bundler }, workspace, nodeModules) {
     verbatimSymlinks: true,
     mode: fs.constants.COPYFILE_FICLONE,
   });
-  await run(process.execPath, [NEXT_CLI, 'build', `--${bundler}`], {
+  if (NEXT_MAJOR < 15) await useModuleConfig(directory);
+  await run(process.execPath, [NEXT_CLI, 'build', ...(NEXT_MAJOR < 16 ? [] : [`--${bundler}`])], {
     cwd: directory,
     env: { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1' },
   });
   return directory;
+}
+
+async function useModuleConfig(directory) {
+  const typedConfig = path.join(directory, 'next.config.ts');
+  const source = await fs.readFile(typedConfig, 'utf-8').catch(() => null);
+  if (source === null) return;
+  const plainSource = source
+    .replace("import type { NextConfig } from 'next';\n", '')
+    .replace(': NextConfig', '');
+  await fs.writeFile(path.join(directory, 'next.config.mjs'), plainSource);
+  await fs.rm(typedConfig);
 }
 
 async function serve(directory) {

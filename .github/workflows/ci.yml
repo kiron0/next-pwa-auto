@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: ubuntu-latest, node: 26 }
+          - { os: windows-latest, node: 24 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: npm run check
+
+  macos:
+    name: check (macos-latest, 24)
+    if: ${{ vars.RUN_MACOS_TESTS == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: npm run check
+
+  browser:
+    name: browser (Next.js ${{ matrix.next }})
+    strategy:
+      fail-fast: false
+      matrix:
+        next: [latest, 15, 14]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium-headless-shell
+      - run: npm run test:e2e
+        env:
+          NEXT_VERSION: ${{ matrix.next }}
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: npm run format:check
+      - run: bun audit --audit-level=moderate
+      - run: npm run build
+      - name: Set up a clean project with the package
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          project=$(mktemp -d)
+          npm pack --ignore-scripts --pack-destination "$project"
+          cp -R examples/app-router/app "$project/app"
+          cd "$project"
+          sed -i '/PWAHead/d' app/layout.tsx
+          echo '{"name":"next-pwa-auto-smoke","private":true,"scripts":{"build":"next build"}}' > package.json
+          npm install --no-audit --no-fund next react react-dom typescript@5 @types/react @types/node "./next-pwa-auto-$version.tgz"
+          test "$(node_modules/.bin/next-pwa-auto --version)" = "$version"
+          node -e "if (typeof require('next-pwa-auto').default !== 'function') process.exit(1)"
+          node --input-type=module -e "import plugin from 'next-pwa-auto'; if (typeof plugin !== 'function') process.exit(1)"
+          node_modules/.bin/next-pwa-auto init --skip
+          test -f public/sw.js
+          node_modules/.bin/next-pwa-auto init --check --quiet

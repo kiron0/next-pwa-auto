@@ -23,7 +23,7 @@ bun run build
 npx playwright install chromium-headless-shell
 ```
 
-To test another Next.js 16 version, set `NEXT_VERSION`. To test a published version, set `PACKAGE_SPEC`:
+To test another Next.js version, set `NEXT_VERSION`, for example to `14`. To test a published version, set `PACKAGE_SPEC`:
 
 ```bash
 PACKAGE_SPEC=next-pwa-auto@latest bun run test:e2e
@@ -40,3 +40,9 @@ PACKAGE_SPEC=next-pwa-auto@latest bun run test:e2e
 | `examples`                                 | Two small apps, also used by `test:e2e`          |
 
 If you change an option, add a line to `CHANGELOG.md` and say so in your pull request, so the [usage guide](https://npwa.js.org/usage) can be updated too.
+
+## Release
+
+1. Set the version in `package.json` and add it to `CHANGELOG.md`.
+2. Merge to `main`. When CI passes, the Release workflow creates the tag and the GitHub release.
+3. Run `npm publish`. It checks and builds the package first.
