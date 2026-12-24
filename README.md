@@ -12,6 +12,9 @@ Turn any Next.js app into a Progressive Web App with minimal setup.
 
 </div>
 
+> [!WARNING]
+> **next-pwa-auto is no longer maintained.** Version 0.1.3 is the last release and stays on npm, but it will get no fixes or updates. For new projects, use [Serwist](https://serwist.pages.dev/docs/next/getting-started).
+
 ---
 
 ## Quick Start
