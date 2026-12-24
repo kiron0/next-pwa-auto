@@ -39,4 +39,4 @@ PACKAGE_SPEC=next-pwa-auto@latest bun run test:e2e
 | `src/cli`                                  | `init` and `doctor`                              |
 | `examples`                                 | Two small apps, also used by `test:e2e`          |
 
-The website is in a separate repository. If you change an option, update its [usage guide](https://npwa.js.org/usage) too, and add a line to `CHANGELOG.md`.
+If you change an option, add a line to `CHANGELOG.md` and say so in your pull request, so the [usage guide](https://npwa.js.org/usage) can be updated too.
