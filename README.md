@@ -70,7 +70,7 @@ const nextConfig: NextConfig = {};
 export default withPWAAuto()(nextConfig);
 ```
 
-In a CommonJS `next.config.js`, use `const withPWAAuto = require('next-pwa-auto').default;`.
+Next.js 14 can't read `next.config.ts`. Use `next.config.mjs` and leave out the type. In a CommonJS `next.config.js`, use `const withPWAAuto = require('next-pwa-auto').default;`.
 
 Add `<PWAHead />` to `app/layout.tsx`, or to `pages/_app.tsx` in the Pages Router:
 
