@@ -2,6 +2,7 @@ import { confirm, isCancel, select } from '@clack/prompts';
 import chalk from 'chalk';
 import { execSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import {
   detectRouterType,
@@ -10,10 +11,7 @@ import {
   readJsonFile,
   readPackageJson,
 } from '../config';
-import {
-  canSkipIfConfigured,
-  collectPWASetupChecks,
-} from './setup-checks';
+import { canSkipIfConfigured, collectPWASetupChecks } from './setup-checks';
 import {
   APP_LAYOUT_PATH_HINT,
   findNextConfigFile,
@@ -86,6 +84,9 @@ export class InitUsageError extends Error {
 }
 
 const HEADER_ICON = '\u{1F680}';
+const GREEN_MARK = `  ${String.fromCodePoint(0x2713)}`;
+const YELLOW_MARK = `  ${String.fromCodePoint(0x26a0)}`;
+const RED_MARK = `  ${String.fromCodePoint(0x2717)}`;
 const COMPLETE_ICON = '\u{2705}';
 
 export async function runInit(options: InitOptions | boolean = false): Promise<InitRunResult> {
@@ -200,42 +201,45 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
     const configUpdateResult = updateNextConfig(projectRoot);
     if (configUpdateResult === 'already') {
       console.log(
-        chalk.green('  ?'),
+        chalk.green(GREEN_MARK),
         chalk.gray('next-pwa-auto already configured in next.config')
       );
     } else if (configUpdateResult === 'updated') {
-      console.log(chalk.green('  ?'), chalk.gray('Updated next config to use withPWAAuto'));
+      console.log(chalk.green(GREEN_MARK), chalk.gray('Updated next config to use withPWAAuto'));
     } else {
       const configFile = findNextConfigFile(projectRoot) || 'next.config.mjs';
-      console.log(chalk.yellow('  ?'), chalk.gray('Could not auto-update config, manual setup:'));
+      console.log(
+        chalk.yellow(YELLOW_MARK),
+        chalk.gray('Could not auto-update config, manual setup:')
+      );
       printManualSetupInstructions(configFile, routerType);
     }
 
     if (selectedIcon.iconPath) {
       console.log(
-        chalk.green('  ?'),
+        chalk.green(GREEN_MARK),
         chalk.gray('Selected icon:'),
         chalk.cyan(selectedIcon.iconPath)
       );
     } else if (selectedIcon.reuseExistingIcons) {
       console.log(
-        chalk.green('  ?'),
+        chalk.green(GREEN_MARK),
         chalk.gray(`Using existing generated icons at ${PWA_ICONS_PATH_PRETTY}.`)
       );
       console.log(
-        chalk.yellow('  ?'),
+        chalk.yellow(YELLOW_MARK),
         chalk.yellow(
           'Keep existing icons enabled. Existing icons will be reused and not regenerated.'
         )
       );
     } else {
       console.log(
-        chalk.yellow('  ?'),
+        chalk.yellow(YELLOW_MARK),
         chalk.gray('No source icon selected. Placeholder will be used.')
       );
       if (hasExistingGeneratedIcons) {
         console.log(
-          chalk.yellow('  ?'),
+          chalk.yellow(YELLOW_MARK),
           chalk.yellow(
             `If generated icons exist at ${PWA_ICONS_PATH_PRETTY}, they will be replaced by new generation.`
           )
@@ -244,7 +248,9 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
     }
 
     const layoutPath =
-      routerType === 'app' ? findTopLevelAppLayout(projectRoot) : findTopLevelPagesLayout(projectRoot);
+      routerType === 'app'
+        ? findTopLevelAppLayout(projectRoot)
+        : findTopLevelPagesLayout(projectRoot);
     const layoutHint = layoutPath
       ? path.relative(projectRoot, layoutPath)
       : routerType === 'app'
@@ -254,7 +260,7 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
 
     if (hasPWAHead) {
       print(
-        chalk.yellow('  ?'),
+        chalk.yellow(YELLOW_MARK),
         chalk.yellow(`Detected existing <PWAHead /> in ${layoutHint}.`)
       );
     }
@@ -262,15 +268,19 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
     if (!hasPWAHead) {
       const injected = injectPWAHead(projectRoot, routerType);
       if (injected === 'already') {
-        console.log(chalk.green('  ?'), chalk.gray('PWAHead already present in layout'));
+        console.log(chalk.green(GREEN_MARK), chalk.gray('PWAHead already present in layout'));
       } else if (injected === 'injected') {
-        console.log(chalk.green('  ?'), chalk.gray('Added <PWAHead /> to layout'));
+        console.log(chalk.green(GREEN_MARK), chalk.gray('Added <PWAHead /> to layout'));
       } else {
-        console.log(chalk.yellow('  ?'), chalk.gray('Could not auto-add <PWAHead />. Manual:'));
+        console.log(
+          chalk.yellow(YELLOW_MARK),
+          chalk.gray('Could not auto-add <PWAHead />. Manual:')
+        );
         printPWAHeadManualInstructions(routerType);
       }
     }
 
+    let hasBuildFailed = false;
     const shouldRunBuild =
       skip || (await askConfirm('Run next build now to generate PWA assets?', true));
     if (shouldRunBuild) {
@@ -280,15 +290,14 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
           ? {
               ...process.env,
               ...(selectedIcon.iconPath ? { NEXT_PWA_AUTO_ICON: selectedIcon.iconPath } : {}),
-              ...(selectedIcon.forceRegenerateIcons
-                ? { NEXT_PWA_AUTO_FORCE_ICON_REGEN: '1' }
-                : {}),
+              ...(selectedIcon.forceRegenerateIcons ? { NEXT_PWA_AUTO_FORCE_ICON_REGEN: '1' } : {}),
             }
           : process.env;
       try {
         run(buildCommand, { cwd: projectRoot, stdio: 'inherit', env: buildEnv });
       } catch (error) {
-        console.log(chalk.red('  ?'), chalk.red(`${buildCommand} failed`));
+        hasBuildFailed = true;
+        console.log(chalk.red(RED_MARK), chalk.red(`${buildCommand} failed`));
         if (process.env.NODE_ENV !== 'test') {
           console.log((error as Error).message);
         }
@@ -311,7 +320,10 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
       try {
         run(doctorCommand, { cwd: projectRoot, stdio: 'inherit' });
       } catch (error) {
-        console.log(chalk.yellow('  ?'), chalk.yellow('Doctor command failed or is unavailable.'));
+        console.log(
+          chalk.yellow(YELLOW_MARK),
+          chalk.yellow('Doctor command failed or is unavailable.')
+        );
         if (process.env.NODE_ENV !== 'test') {
           console.log((error as Error).message);
         }
@@ -320,6 +332,13 @@ export async function runInit(options: InitOptions | boolean = false): Promise<I
 
     print('');
     print(chalk.gray('-'.repeat(45)));
+    if (hasBuildFailed) {
+      print(
+        chalk.yellow.bold('  Setup is not finished: fix the build error above and build again.')
+      );
+      print('');
+      return { mode: 'apply', hasBlockingIssues: true };
+    }
     print(chalk.green.bold(`  ${COMPLETE_ICON} Setup complete!`));
     print('');
     print(chalk.gray('  Deploy with HTTPS for full PWA support'));
@@ -411,7 +430,9 @@ function getPWAHeadPlan(
   routerType: 'app' | 'pages'
 ): { layoutPath: string | null; hasPWAHead: boolean; missingLayout: boolean } {
   const layoutPath =
-    routerType === 'app' ? findTopLevelAppLayout(projectRoot) : findTopLevelPagesLayout(projectRoot);
+    routerType === 'app'
+      ? findTopLevelAppLayout(projectRoot)
+      : findTopLevelPagesLayout(projectRoot);
   if (!layoutPath) {
     return { layoutPath: null, hasPWAHead: false, missingLayout: true };
   }
@@ -422,7 +443,10 @@ function getPWAHeadPlan(
   };
 }
 
-function getNextConfigPlan(projectRoot: string): { result: ConfigPlanResult; fileChanges: PlannedFileChange[] } {
+function getNextConfigPlan(projectRoot: string): {
+  result: ConfigPlanResult;
+  fileChanges: PlannedFileChange[];
+} {
   const configFile = findNextConfigFile(projectRoot);
   if (!configFile) {
     return {
@@ -438,24 +462,11 @@ function getNextConfigPlan(projectRoot: string): { result: ConfigPlanResult; fil
   }
 
   const configPath = path.join(projectRoot, configFile);
-  const rawContent = fs.readFileSync(configPath, 'utf-8');
-  const content = sanitizeNextConfigContent(rawContent);
+  const content = fs.readFileSync(configPath, 'utf-8');
   const alreadyHasPlugin = content.includes('next-pwa-auto') || content.includes('withPWAAuto');
   const normalizedFile = configFile.replace(/\\/g, '/');
 
   if (alreadyHasPlugin) {
-    if (content !== rawContent) {
-      return {
-        result: 'updated',
-        fileChanges: [
-          {
-            action: 'modify',
-            file: normalizedFile,
-            reason: 'Normalize config typing for runtime compatibility',
-          },
-        ],
-      };
-    }
     return { result: 'already', fileChanges: [] };
   }
 
@@ -473,7 +484,7 @@ function getNextConfigPlan(projectRoot: string): { result: ConfigPlanResult; fil
     };
   }
 
-  const wrappedConfig = buildFallbackWrappedConfig(configFile, rawContent);
+  const wrappedConfig = buildFallbackWrappedConfig(configFile, content);
   if (!wrappedConfig) {
     return { result: 'manual', fileChanges: [] };
   }
@@ -543,7 +554,7 @@ async function pickSourceIcon(
 
   if (warnOnOverwrite) {
     console.log(
-      chalk.yellow('  ?'),
+      chalk.yellow(YELLOW_MARK),
       chalk.yellow(`Detected existing generated icons at ${PWA_ICONS_PATH_PRETTY}.`)
     );
     console.log(
@@ -614,7 +625,7 @@ function listPublicIcons(publicDir: string): string[] {
 
 function ensurePackageInstalled(projectRoot: string): Promise<void> {
   if (isPackageInstalled(projectRoot)) {
-    console.log(chalk.green('  ?'), chalk.gray('next-pwa-auto found in dependencies'));
+    console.log(chalk.green(GREEN_MARK), chalk.gray('next-pwa-auto found in dependencies'));
     return Promise.resolve();
   }
 
@@ -631,14 +642,14 @@ function detectPackageManager(projectRoot: string): { label: string; command: st
   }
 
   const entries = fs.readdirSync(projectRoot);
-  if (entries.includes('bun.lock')) return { label: 'bun', command: 'bun add -d next-pwa-auto' };
-  if (entries.includes('bun.lockb')) return { label: 'bun', command: 'bun add -d next-pwa-auto' };
+  if (entries.includes('bun.lock')) return { label: 'bun', command: 'bun add next-pwa-auto' };
+  if (entries.includes('bun.lockb')) return { label: 'bun', command: 'bun add next-pwa-auto' };
   if (entries.includes('pnpm-lock.yaml'))
-    return { label: 'pnpm', command: 'pnpm add -D next-pwa-auto' };
-  if (entries.includes('yarn.lock')) return { label: 'yarn', command: 'yarn add -D next-pwa-auto' };
+    return { label: 'pnpm', command: 'pnpm add next-pwa-auto' };
+  if (entries.includes('yarn.lock')) return { label: 'yarn', command: 'yarn add next-pwa-auto' };
   if (entries.includes('package-lock.json'))
-    return { label: 'npm', command: 'npm install -D next-pwa-auto' };
-  return { label: 'npm', command: 'npm install -D next-pwa-auto' };
+    return { label: 'npm', command: 'npm install next-pwa-auto' };
+  return { label: 'npm', command: 'npm install next-pwa-auto' };
 }
 
 function getPackageManagerFromManifest(
@@ -653,10 +664,10 @@ function getPackageManagerFromManifest(
     const pkg = readJsonFile(packageJsonPath);
     const manager = typeof pkg.packageManager === 'string' ? pkg.packageManager : '';
     const lower = manager.toLowerCase();
-    if (lower.startsWith('bun@')) return { label: 'bun', command: 'bun add -d next-pwa-auto' };
-    if (lower.startsWith('pnpm@')) return { label: 'pnpm', command: 'pnpm add -D next-pwa-auto' };
-    if (lower.startsWith('yarn@')) return { label: 'yarn', command: 'yarn add -D next-pwa-auto' };
-    if (lower.startsWith('npm@')) return { label: 'npm', command: 'npm install -D next-pwa-auto' };
+    if (lower.startsWith('bun@')) return { label: 'bun', command: 'bun add next-pwa-auto' };
+    if (lower.startsWith('pnpm@')) return { label: 'pnpm', command: 'pnpm add next-pwa-auto' };
+    if (lower.startsWith('yarn@')) return { label: 'yarn', command: 'yarn add next-pwa-auto' };
+    if (lower.startsWith('npm@')) return { label: 'npm', command: 'npm install next-pwa-auto' };
   } catch {
     // ignore malformed package.json
   }
@@ -680,7 +691,7 @@ function isPackageInstalled(projectRoot: string): boolean {
     }
 
     try {
-      require.resolve(`${PACKAGE_NAME}/package.json`, { paths: [projectRoot] });
+      createRequire(pkgPath).resolve(PACKAGE_NAME);
       return true;
     } catch {
       return false;
@@ -699,14 +710,9 @@ export function updateNextConfig(projectRoot: string): ConfigUpdateResult {
   }
 
   const configPath = path.join(projectRoot, configFile);
-  const rawContent = fs.readFileSync(configPath, 'utf-8');
-  const content = sanitizeNextConfigContent(rawContent);
+  const content = fs.readFileSync(configPath, 'utf-8');
   const alreadyHasPlugin = content.includes('next-pwa-auto') || content.includes('withPWAAuto');
   if (alreadyHasPlugin) {
-    if (content !== rawContent) {
-      fs.writeFileSync(configPath, content, 'utf-8');
-      return 'updated';
-    }
     return 'already';
   }
 
@@ -716,75 +722,69 @@ export function updateNextConfig(projectRoot: string): ConfigUpdateResult {
     return 'updated';
   }
 
-  const wrappedConfig = buildFallbackWrappedConfig(configFile, rawContent);
+  const wrappedConfig = buildFallbackWrappedConfig(configFile, content);
   if (!wrappedConfig) {
     return 'manual';
   }
 
   const backupPath = path.join(projectRoot, wrappedConfig.backupFileName);
   if (!fs.existsSync(backupPath)) {
-    fs.writeFileSync(backupPath, rawContent, 'utf-8');
+    fs.writeFileSync(backupPath, content, 'utf-8');
   }
 
   fs.writeFileSync(configPath, wrappedConfig.wrapperContent, 'utf-8');
   return 'updated';
 }
 
-function injectPluginIntoConfig(
-  content: string,
-  filename: string
-): string | null {
+function injectPluginIntoConfig(content: string, filename: string): string | null {
   const isTS = filename.endsWith('.ts') || filename.endsWith('.mts');
   const isESM = isESMConfigFile(filename, content);
 
   if (isTS || isESM) {
-    const importLine = `import withPWAAuto from 'next-pwa-auto';\n`;
-    if (content.includes('export default')) {
-      const replacement = 'export default withPWAAuto()(';
-      const modified = importLine + content.replace(/export default\s+/, replacement);
-      return appendCloseBracket(modified);
-    }
-
     const namedDefaultExport = content.match(
-      /export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*\}\s*;?/
+      /^export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*\}[ \t]*;?/m
     );
-    if (namedDefaultExport && namedDefaultExport[1]) {
-      const configIdentifier = namedDefaultExport[1];
-      const modified =
-        importLine +
-        content.replace(
-          /export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*\}\s*;?/,
-          `export default withPWAAuto()(${configIdentifier});`
-        );
-      return modified;
-    }
-
-    const configIdentifier = findLikelyConfigIdentifier(content);
-    if (configIdentifier) {
-      return `${importLine}${content.trimEnd()}\n\nexport default withPWAAuto()(${configIdentifier});\n`;
-    }
-    return null;
+    const normalized = namedDefaultExport
+      ? content.replace(namedDefaultExport[0], `export default ${namedDefaultExport[1]};`)
+      : content;
+    const wrapped = wrapExport(normalized, /^export default\s+/m, 'export default');
+    return wrapped && insertImport(wrapped, "import withPWAAuto from 'next-pwa-auto';\n");
   }
 
   const requireLine = "const withPWAAuto = require('next-pwa-auto').default;\n";
-  if (content.includes('module.exports')) {
-    const replacement = 'module.exports = withPWAAuto()(';
-    const modified = requireLine + content.replace(/module\.exports\s*=\s*/, replacement);
-    return appendCloseBracket(modified);
+  const wrapped =
+    wrapExport(content, /^module\.exports\s*=\s*/m, 'module.exports =') ??
+    wrapExport(content, /^exports\.default\s*=\s*/m, 'module.exports =');
+  return wrapped && insertImport(wrapped, requireLine);
+}
+
+function wrapExport(content: string, pattern: RegExp, statement: string): string | null {
+  const match = content.match(pattern);
+  if (!match || match.index === undefined) {
+    const configIdentifier = findLikelyConfigIdentifier(content);
+    return configIdentifier
+      ? `${content.trimEnd()}\n\n${statement} withPWAAuto()(${configIdentifier});\n`
+      : null;
   }
 
-  if (content.includes('exports.default')) {
-    const replacement = 'module.exports = withPWAAuto()(';
-    const modified = requireLine + content.replace(/exports\.default\s*=\s*/, replacement);
-    return appendCloseBracket(modified);
+  const before = content.slice(0, match.index);
+  const exported = content.slice(match.index + match[0].length);
+  const identifier = exported.match(/^([A-Za-z_$][\w$]*)[ \t]*;?[ \t]*(?=\r?\n|$|\/\/|\/\*)/);
+  if (identifier) {
+    const rest = exported.slice(identifier[0].length);
+    const spacing = rest.startsWith('/') ? ' ' : '';
+    return `${before}${statement} withPWAAuto()(${identifier[1]});${spacing}${rest}`;
   }
 
-  const configIdentifier = findLikelyConfigIdentifier(content);
-  if (configIdentifier) {
-    return `${requireLine}${content.trimEnd()}\n\nmodule.exports = withPWAAuto()(${configIdentifier});\n`;
-  }
+  const name = /\bbaseConfig\b/.test(content) ? 'pwaBaseConfig' : 'baseConfig';
+  return `${before}const ${name} = ${exported.trimEnd()}\n\n${statement} withPWAAuto()(${name});\n`;
+}
 
-  return null;
+function insertImport(content: string, line: string): string {
+  const preamble = content.match(
+    /^(?:\s*(?:\/\/[^\n]*|\/\*(?:(?!\*\/|@type)[\s\S])*\*\/|(['"])use [\w ]+\1;?)[ \t]*\r?\n)*/
+  )?.[0];
+  return `${preamble ?? ''}${line}${content.slice(preamble?.length ?? 0)}`;
 }
 
 function isESMConfigFile(filename: string, content: string): boolean {
@@ -830,9 +830,9 @@ function buildFallbackWrappedConfig(
         `import * as baseConfigModule from '${importPath}';`,
         '',
         'const baseConfig =',
-        "  (baseConfigModule as Record<string, unknown>).default ??",
-        "  (baseConfigModule as Record<string, unknown>).nextConfig ??",
-        "  (baseConfigModule as Record<string, unknown>).config ??",
+        '  (baseConfigModule as Record<string, unknown>).default ??',
+        '  (baseConfigModule as Record<string, unknown>).nextConfig ??',
+        '  (baseConfigModule as Record<string, unknown>).config ??',
         '  (baseConfigModule as Record<string, unknown>);',
         '',
         'export default withPWAAuto()(baseConfig as any);',
@@ -882,29 +882,6 @@ function buildFallbackWrappedConfig(
   return null;
 }
 
-function sanitizeNextConfigContent(content: string): string {
-  const removedTypeImport = content.replace(
-    /^\s*import\s+type\s*{\s*NextConfig\s*}\s*from\s*['"]next['"];\s*$/gm,
-    ''
-  );
-  const removedTypeAnnotations = removedTypeImport.replace(/:\s*NextConfig(?=\s*[=\n])/g, '');
-  return removedTypeAnnotations.replace(/\n{3,}/g, '\n\n');
-}
-
-function appendCloseBracket(content: string): string {
-  const trimmed = content.trimEnd();
-  if (trimmed.endsWith(');')) {
-    return `${trimmed}\n`;
-  }
-  if (trimmed.endsWith(')')) {
-    return `${trimmed};\n`;
-  }
-  if (trimmed.endsWith(';')) {
-    return `${trimmed.slice(0, -1)});\n`;
-  }
-  return `${trimmed});\n`;
-}
-
 function getBuildCommand(projectRoot: string): string {
   const { label } = detectPackageManager(projectRoot);
   return `${label} run build`;
@@ -936,7 +913,7 @@ function injectPWAHeadInAppLayout(projectRoot: string): 'injected' | 'already' |
   }
 
   const importLine = `import PWAHead from 'next-pwa-auto/head';\n`;
-  let modified = importLine + content;
+  let modified = insertImport(content, importLine);
   const headMatch = modified.match(/<head(\s[^>]*)?>/i);
   if (headMatch && headMatch[0]) {
     const replacement = `${headMatch[0]}\n        <PWAHead />`;
@@ -976,7 +953,7 @@ function injectPWAHeadInPagesLayout(projectRoot: string): 'injected' | 'already'
   }
 
   const importLine = `import PWAHead from 'next-pwa-auto/head';\n`;
-  let modified = importLine + content;
+  let modified = insertImport(content, importLine);
 
   if (/return\s*\(\s*<>/m.test(modified)) {
     modified = modified.replace(/return\s*\(\s*<>/m, 'return (\n    <>\n      <PWAHead />');
@@ -1012,7 +989,7 @@ function injectPWAHeadInPagesLayout(projectRoot: string): 'injected' | 'already'
 }
 
 function printManualSetupInstructions(configFile: string, routerType: 'app' | 'pages'): void {
-  const isESM = configFile.endsWith('.mjs') || configFile.endsWith('.mts');
+  const isESM = /\.(?:mjs|mts|ts)$/.test(configFile);
   console.log('');
   console.log(chalk.gray('  Manual instruction:'));
   if (isESM) {

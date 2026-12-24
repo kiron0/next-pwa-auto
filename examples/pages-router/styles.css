@@ -1,0 +1,40 @@
+body {
+  margin: 0;
+  background: #fbf7f2;
+  color: #2b1f17;
+  font:
+    17px/1.6 system-ui,
+    sans-serif;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+dl {
+  margin: 1.75rem 0;
+}
+
+dt {
+  padding-top: 0.9rem;
+  border-top: 1px solid #e6dccf;
+  font-weight: 600;
+}
+
+dd {
+  margin: 0 0 0.9rem;
+  color: #6b5a4d;
+}
+
+a {
+  color: #9a3412;
+  font-weight: 600;
+}

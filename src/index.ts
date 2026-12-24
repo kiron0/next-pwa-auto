@@ -1,32 +1,63 @@
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import * as os from 'node:os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getPublicDir, getPwaOutputDir, isNextProject, readJsonFile, resolveConfig } from './config';
+import { shareWithClient } from './client-env';
+import {
+  applyBasePath,
+  getPublicDir,
+  getPwaOutputDir,
+  isNextProject,
+  readJsonFile,
+  resolveConfig,
+} from './config';
 import { ensureDir, findSourceIcon } from './icons/utils';
-import { generateManifest, writeManifest } from './manifest';
+import {
+  findNativeManifest,
+  generateManifest,
+  removeGeneratedManifest,
+  writeManifest,
+} from './manifest';
 import { generateOfflinePage } from './offline';
-import { createSWWebpackPlugin, generateSWRegisterFile } from './sw';
-import { ManifestIcon, NextConfig, PWAAutoConfig } from './types';
+import {
+  createSWWebpackPlugin,
+  generateServiceWorker,
+  generateSWRegisterFile,
+  isServiceWorkerEnabled,
+  reportServiceWorker,
+} from './sw';
+import {
+  ConfigWrapper,
+  ManifestIcon,
+  NextConfig,
+  NextConfigFunction,
+  PWAAutoConfig,
+  ResolvedConfig,
+  WebAppManifest,
+} from './types';
+import { getConfigWarnings } from './validate';
 
 type BundlerMode = 'webpack' | 'turbopack';
 
-function withPWAAuto(pwaConfig: PWAAutoConfig = {}) {
-  const config = resolveConfig(pwaConfig);
+function withPWAAuto(pwaConfig: PWAAutoConfig = {}): ConfigWrapper {
+  let config = resolveConfig(pwaConfig);
   if (!isNextProject(config.projectRoot)) {
     throw new Error(
       'next-pwa-auto only works in a Next.js project. Ensure Next.js is installed and run this from a Next.js app directory.'
     );
   }
 
-  if (config.disable) {
-    return (nextConfig: NextConfig = {}): NextConfig => nextConfig;
-  }
+  const nativeManifest = findNativeManifest(config.projectRoot);
+  let warningsReported = false;
   let preBuildComplete = false;
+  let serviceWorkerComplete = false;
 
   const getBundlerMode = (nextConfig: NextConfig): BundlerMode => {
     const args = process.argv.map((arg) => arg.toLowerCase());
     if (args.includes('--webpack')) return 'webpack';
     if (args.includes('--turbopack') || args.includes('--turbo')) return 'turbopack';
+    if (process.env.TURBOPACK) return 'turbopack';
 
     if (typeof nextConfig.webpack === 'function') return 'webpack';
     if (nextConfig.turbopack) return 'turbopack';
@@ -36,23 +67,49 @@ function withPWAAuto(pwaConfig: PWAAutoConfig = {}) {
     return nextMajor >= 16 ? 'turbopack' : 'webpack';
   };
 
+  const reportWarningsOnce = () => {
+    if (warningsReported) return;
+    warningsReported = true;
+    for (const warning of getConfigWarnings(pwaConfig, config.projectRoot)) {
+      console.warn(`[next-pwa-auto] ${String.fromCodePoint(0x26a0, 0xfe0f)}  ${warning}`);
+    }
+  };
+
   const runPreBuildOnce = (dev: boolean) => {
+    reportWarningsOnce();
     if (preBuildComplete) return;
-    if (dev && config.disableInDev) return;
+    if (dev && !isServiceWorkerEnabled(config)) return;
     runPreBuildTasks(config);
     preBuildComplete = true;
   };
 
-  return (nextConfig: NextConfig = {}): NextConfig => {
+  const generateServiceWorkerOnce = () => {
+    if (serviceWorkerComplete || !isServiceWorkerEnabled(config)) return;
+    serviceWorkerComplete = true;
+    reportServiceWorker(config, () => generateServiceWorker(config));
+  };
+
+  const applyConfig = (nextConfig: NextConfig): NextConfig => {
+    config = applyBasePath(config, nextConfig);
+    nextConfig = shareWithClient(nextConfig, config);
+    if (config.disable) return nextConfig;
+    if (nativeManifest) removeGeneratedManifest(config.projectRoot);
+
     const bundler = getBundlerMode(nextConfig);
-    const shouldInjectHeaders = config.routerType !== 'pages';
+    const isDev = process.env.NODE_ENV === 'development';
+    const runsInDev = isDev && isServiceWorkerEnabled(config);
+    const isStaticExport = nextConfig.output === 'export' && !isDev;
+    if (runsInDev) {
+      nextConfig = { ...nextConfig, env: { ...nextConfig.env, NEXT_PWA_AUTO_DEV: '1' } };
+    }
     const withTurbopackConfig = normalizeTurbopackConfig(nextConfig.turbopack);
 
     const withHeaders = async () => {
       const existingHeaders =
         typeof nextConfig.headers === 'function' ? await nextConfig.headers() : [];
       if (process.env.NODE_ENV !== 'test') {
-        runPreBuildOnce(process.env.NODE_ENV === 'development');
+        runPreBuildOnce(isDev);
+        if (bundler === 'turbopack' || isDev) generateServiceWorkerOnce();
       }
       return [
         ...existingHeaders,
@@ -94,9 +151,7 @@ function withPWAAuto(pwaConfig: PWAAutoConfig = {}) {
             webpackConfig = nextConfig.webpack(webpackConfig, context);
           }
           if (isServer) return webpackConfig;
-          if (dev && config.disableInDev) {
-            return webpackConfig;
-          }
+          if (dev) return webpackConfig;
           runPreBuildOnce(dev);
           const swPlugin = createSWWebpackPlugin(config);
           if (swPlugin) {
@@ -105,41 +160,56 @@ function withPWAAuto(pwaConfig: PWAAutoConfig = {}) {
           return webpackConfig;
         },
         ...(withTurbopackConfig ? { turbopack: withTurbopackConfig } : {}),
-        ...(shouldInjectHeaders
-          ? {
-              async headers() {
-                return withHeaders();
-              },
-            }
-          : {}),
+        ...(isStaticExport ? {} : { headers: withHeaders }),
       };
     }
+
+    const generateDuringExport = async () => {
+      runPreBuildOnce(false);
+      generateServiceWorkerOnce();
+      return (await nextConfig.generateBuildId?.()) ?? null;
+    };
 
     return {
       ...nextConfig,
       ...(withTurbopackConfig ? { turbopack: withTurbopackConfig } : { turbopack: {} }),
-      ...(shouldInjectHeaders
-        ? {
-            async headers() {
-              return withHeaders();
-            },
-          }
-        : {}),
+      ...(isStaticExport ? { generateBuildId: generateDuringExport } : { headers: withHeaders }),
     };
   };
+
+  return ((nextConfig: NextConfig | NextConfigFunction = {}) => {
+    if (typeof nextConfig !== 'function') return applyConfig(nextConfig);
+    const getConfig = nextConfig as NextConfigFunction;
+    return async (phase: string, context: unknown) =>
+      applyConfig((await getConfig(phase, context)) ?? {});
+  }) as ConfigWrapper;
 }
 
 function getProjectNextMajor(projectRoot: string): number | null {
   try {
     const packageJsonPath = path.join(projectRoot, 'package.json');
-    const raw = readJsonFile(packageJsonPath);
-    const nextVersion = raw?.dependencies?.next || raw?.devDependencies?.next;
-    if (typeof nextVersion !== 'string') return null;
-    const match = nextVersion.match(/\d+/);
+    const nextVersion =
+      getInstalledNextVersion(packageJsonPath) ?? getDeclaredNextVersion(packageJsonPath);
+    const match = nextVersion?.match(/\d+/);
     return match ? Number(match[0]) : null;
   } catch {
     return null;
   }
+}
+
+function getInstalledNextVersion(packageJsonPath: string): string | null {
+  try {
+    const nextPackagePath = createRequire(packageJsonPath).resolve('next/package.json');
+    return readJsonFile(nextPackagePath).version;
+  } catch {
+    return null;
+  }
+}
+
+function getDeclaredNextVersion(packageJsonPath: string): string | null {
+  const { dependencies, devDependencies } = readJsonFile(packageJsonPath);
+  const version = dependencies?.next || devDependencies?.next;
+  return typeof version === 'string' ? version : null;
 }
 
 function normalizeTurbopackConfig(turbopackConfig: NextConfig['turbopack']): any | null {
@@ -155,7 +225,7 @@ function normalizeTurbopackConfig(turbopackConfig: NextConfig['turbopack']): any
   return { ...turbopackConfig };
 }
 
-function runPreBuildTasks(config: ReturnType<typeof resolveConfig>): void {
+function runPreBuildTasks(config: ResolvedConfig): void {
   console.log('');
   console.log('[next-pwa-auto]  ' + String.fromCodePoint(0x1f680) + ' Generating PWA assets...');
   const publicDir = getPublicDir(config.projectRoot);
@@ -167,8 +237,8 @@ function runPreBuildTasks(config: ReturnType<typeof resolveConfig>): void {
     ? fs.readdirSync(iconsDir).filter((f) => f.endsWith('.png'))
     : [];
   const forceRegenIcons = process.env.NEXT_PWA_AUTO_FORCE_ICON_REGEN === '1';
-  const shouldGenerateFromSource =
-    Boolean(config.icon) || Boolean(findSourceIcon(publicDir)) || forceRegenIcons;
+  const hasSource = Boolean(config.icon) || Boolean(findSourceIcon(publicDir));
+  const shouldGenerateFromSource = forceRegenIcons || (hasSource && !config.skipGeneratedIcons);
   const shouldPreserveIcons = existingIcons.length > 0 && !shouldGenerateFromSource;
   const shouldGenerateIcons = existingIcons.length === 0 || shouldGenerateFromSource;
 
@@ -177,39 +247,41 @@ function runPreBuildTasks(config: ReturnType<typeof resolveConfig>): void {
       const match = filename.match(/^icon-(\d+)x(\d+)(-maskable)?(?:-([a-z0-9-]+))?\.png$/i);
       if (match) {
         return {
-          src: `/${config.pwaDir}/icons/${filename}`,
+          src: `${config.basePath}/${config.pwaDir}/icons/${filename}`,
           sizes: `${match[1]}x${match[2]}`,
           type: 'image/png',
           purpose: match[3] ? ('maskable' as const) : ('any' as const),
         };
       }
       return {
-        src: `/${config.pwaDir}/icons/${filename}`,
+        src: `${config.basePath}/${config.pwaDir}/icons/${filename}`,
         sizes: '192x192',
         type: 'image/png',
       };
     });
   }
   if (shouldGenerateIcons) {
-    const existingFiles = fs.existsSync(iconsDir)
-      ? fs.readdirSync(iconsDir).filter((f) => f.endsWith('.png'))
-      : [];
-    existingFiles.forEach((iconFile) => {
-      fs.unlinkSync(path.join(iconsDir, iconFile));
-    });
-    icons = scheduleIconGeneration(config);
+    const generatedIcons = scheduleIconGeneration(config);
+    if (generatedIcons.length > 0) {
+      const generatedFiles = new Set(generatedIcons.map(({ src }) => path.basename(src)));
+      existingIcons
+        .filter((iconFile) => !generatedFiles.has(iconFile))
+        .forEach((iconFile) => fs.rmSync(path.join(iconsDir, iconFile), { force: true }));
+      icons = generatedIcons;
+    }
   } else if (shouldPreserveIcons) {
     console.log(
-      '[next-pwa-auto] ' + String.fromCodePoint(0x267B) + ' Reusing existing generated icons.'
+      '[next-pwa-auto] ' + String.fromCodePoint(0x267b) + ' Reusing existing generated icons.'
     );
   }
   const manifest = generateManifest(config, icons);
-  writeManifest(manifest, config.projectRoot);
-  console.log(
-    '[next-pwa-auto] ' + String.fromCodePoint(0x2705) + ' Generated manifest.webmanifest'
-  );
+  const startUrl = createManifest(config, manifest);
   generateOfflinePage(config);
-  const registerScript = generateSWRegisterFile(`/${config.swDest}`, config.scope);
+  const registerScript = generateSWRegisterFile(
+    `${config.basePath}/${config.swDest}`,
+    config.scope,
+    config.cacheOnNavigation ? startUrl : null
+  );
   const registerPath = path.join(pwaDir, 'sw-register.js');
   fs.writeFileSync(registerPath, registerScript, 'utf-8');
   console.log(
@@ -219,50 +291,51 @@ function runPreBuildTasks(config: ReturnType<typeof resolveConfig>): void {
   console.log('');
 }
 
-function scheduleIconGeneration(config: ReturnType<typeof resolveConfig>): ManifestIcon[] {
-  const iconManifestPath = path.join(
-    config.projectRoot,
-    'public',
-    config.pwaDir,
-    '.icon-manifest.json'
-  );
-  const iconWorkerPath = path.join(config.projectRoot, 'public', config.pwaDir, '.icon-worker.cjs');
-  try {
-    const script = `
-const path = require('path');
-const packageEntry = require.resolve('next-pwa-auto');
-const packageDistDir = path.dirname(packageEntry);
-const { generateIcons } = require(path.join(packageDistDir, 'icons', 'generator.js'));
-const config = ${JSON.stringify({
-      ...config,
-      workbox: undefined,
-      cacheStrategies: undefined,
-    })};
-config.workbox = {};
-config.cacheStrategies = {};
-
-generateIcons(config).then((result) => {
-  if (result) {
-    const fs = require('fs');
-    const outputPath = path.join('${config.projectRoot.replace(/\\/g, '\\\\')}', 'public', '${config.pwaDir}', '.icon-manifest.json');
-    fs.writeFileSync(outputPath, JSON.stringify(result.icons, null, 2));
+function createManifest(config: ResolvedConfig, manifest: WebAppManifest): string {
+  const nativeManifest = findNativeManifest(config.projectRoot);
+  if (nativeManifest) {
+    console.log(
+      `[next-pwa-auto] ${String.fromCodePoint(0x2139, 0xfe0f)}  Using ${nativeManifest}. List the icons from public/${config.pwaDir}/icons in it.`
+    );
+    return manifest.start_url;
   }
-}).catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+
+  const outputPath = writeManifest(manifest, config.projectRoot);
+  console.log(
+    '[next-pwa-auto] ' + String.fromCodePoint(0x2705) + ' Generated manifest.webmanifest'
+  );
+  return readJsonFile(outputPath).start_url;
+}
+
+const ICON_WORKER = `
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const { config, outputPath } = JSON.parse(fs.readFileSync(0, 'utf-8'));
+const projectRequire = createRequire(path.join(config.projectRoot, 'package.json'));
+const packageDistDir = path.dirname(projectRequire.resolve('next-pwa-auto'));
+const { generateIcons } = require(path.join(packageDistDir, 'icons', 'generator.js'));
+
+generateIcons(config).then(
+  ({ icons }) => fs.writeFileSync(outputPath, JSON.stringify(icons)),
+  (error) => {
+    console.error(error);
+    process.exitCode = 1;
+  }
+);
 `;
-    fs.writeFileSync(iconWorkerPath, script, 'utf-8');
-    execFileSync(process.execPath, [iconWorkerPath], {
+
+function scheduleIconGeneration(config: ResolvedConfig): ManifestIcon[] {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'next-pwa-auto-'));
+  const outputPath = path.join(tempDir, 'icons.json');
+  try {
+    execFileSync(process.execPath, ['-e', ICON_WORKER], {
       cwd: config.projectRoot,
-      stdio: 'inherit',
+      input: JSON.stringify({ config, outputPath }),
+      stdio: ['pipe', 'inherit', 'inherit'],
       timeout: 30000,
     });
-    if (fs.existsSync(iconManifestPath)) {
-      const icons = JSON.parse(fs.readFileSync(iconManifestPath, 'utf-8')) as ManifestIcon[];
-      fs.unlinkSync(iconManifestPath);
-      return icons;
-    }
+    return JSON.parse(fs.readFileSync(outputPath, 'utf-8')) as ManifestIcon[];
   } catch (e) {
     console.warn(
       '[next-pwa-auto] ' + String.fromCodePoint(0x26a0, 0xfe0f) + '  Icon generation failed:',
@@ -273,16 +346,11 @@ generateIcons(config).then((result) => {
         String.fromCodePoint(0x2139, 0xfe0f) +
         '  Run `npx next-pwa-auto doctor` to diagnose issues'
     );
+    return [];
   } finally {
-    if (fs.existsSync(iconWorkerPath)) {
-      fs.unlinkSync(iconWorkerPath);
-    }
-    if (fs.existsSync(iconManifestPath)) {
-      fs.unlinkSync(iconManifestPath);
-    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
-  return [];
 }
 
-export type { PWAAutoConfig } from './types';
+export type { NextConfigFunction, PWAAutoConfig } from './types';
 export default withPWAAuto;

@@ -149,7 +149,9 @@ describe('icons', () => {
       const result = await generateIcons(config);
       const anySizes = result.icons.filter((i) => i.purpose === 'any').map((i) => i.sizes);
       expect(anySizes).toEqual(['96x96', '256x256', '512x512']);
-      const maskableSizes = result.icons.filter((i) => i.purpose === 'maskable').map((i) => i.sizes);
+      const maskableSizes = result.icons
+        .filter((i) => i.purpose === 'maskable')
+        .map((i) => i.sizes);
       expect(maskableSizes).toEqual(['512x512']);
     });
     it('generates optional placeholder theme variants when source icon is missing', async () => {

@@ -2,12 +2,15 @@ export type RoutePattern = string | RegExp;
 
 export type CachePreset = 'default' | 'static' | 'api-first' | 'readonly' | 'offline-first';
 
-export type CacheStrategy =
-  | 'cacheFirst'
-  | 'networkFirst'
-  | 'staleWhileRevalidate'
-  | 'networkOnly'
-  | 'cacheOnly';
+export const CACHE_STRATEGIES = [
+  'cacheFirst',
+  'networkFirst',
+  'staleWhileRevalidate',
+  'networkOnly',
+  'cacheOnly',
+] as const;
+
+export type CacheStrategy = (typeof CACHE_STRATEGIES)[number];
 
 export interface IconThemeVariantConfig {
   name: string;
@@ -35,6 +38,7 @@ export interface PWAAutoConfig {
   manifest?: Partial<WebAppManifest>;
   workbox?: WorkboxConfig;
   cacheStrategies?: CacheStrategyConfig;
+  cacheOnNavigation?: boolean;
   preset?: CachePreset;
   include?: RoutePattern[];
   exclude?: RoutePattern[];
@@ -53,6 +57,7 @@ export interface ResolvedConfig {
   manifest: Partial<WebAppManifest>;
   workbox: WorkboxConfig;
   cacheStrategies: CacheStrategyConfig;
+  cacheOnNavigation: boolean;
   preset: CachePreset;
   include: RoutePattern[];
   exclude: RoutePattern[];
@@ -60,6 +65,8 @@ export interface ResolvedConfig {
   disableInDev: boolean;
   swDest: string;
   scope: string;
+  basePath: string;
+  trailingSlash: boolean;
   projectRoot: string;
   routerType: 'app' | 'pages';
   packageInfo: PackageInfo;
@@ -122,6 +129,7 @@ export interface WorkboxConfig {
   skipWaiting?: boolean;
   clientsClaim?: boolean;
   exclude?: Array<RegExp | string>;
+  importScripts?: string[];
 }
 
 export interface CacheStrategyConfig {
@@ -131,7 +139,17 @@ export interface CacheStrategyConfig {
   api?: CacheStrategy;
 }
 export interface NextConfig {
-  webpack?: (config: any, context: any) => any;
+  webpack?: any;
   turbopack?: any;
   [key: string]: any;
+}
+
+export type NextConfigFunction = (
+  phase: string,
+  context: unknown
+) => NextConfig | Promise<NextConfig>;
+
+export interface ConfigWrapper {
+  (nextConfig: NextConfigFunction): NextConfigFunction;
+  (nextConfig?: NextConfig): NextConfig;
 }

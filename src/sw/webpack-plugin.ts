@@ -1,5 +1,9 @@
-import { GenerateSW } from 'workbox-webpack-plugin';
+import * as path from 'path';
+import { getPublicDir } from '../config';
 import { CacheStrategy, ResolvedConfig, RoutePattern } from '../types';
+import { ServiceWorkerPlugin } from './precache';
+
+const DAY_SECONDS = 24 * 60 * 60;
 
 const STRATEGY_MAP: Record<CacheStrategy, string> = {
   cacheFirst: 'CacheFirst',
@@ -46,114 +50,106 @@ const PROTECTED_ROUTE_PATTERNS: RoutePattern[] = [
   /\/api\/auth/i,
 ];
 
+const PRIVATE_RESPONSE_PLUGIN = {
+  cacheWillUpdate: new Function(
+    'context',
+    `
+    var response = context.response;
+    var isCacheable = response.status === 200 || response.status === 0;
+    var isPrivate = /\\b(?:no-store|private)\\b/i.test(response.headers.get('Cache-Control') || '');
+    return Promise.resolve(isCacheable && !isPrivate ? response : null);
+  `
+  ),
+};
+
 export function buildWorkboxOptions(config: ResolvedConfig) {
-  const { cacheStrategies, workbox: workboxConfig, swDest, offline, pwaDir, include, exclude } = config;
-  const runtimeCaching: any[] = [];
-  const includeMatchers = buildRouteMatchers(include);
-  const excludeMatchers = buildRouteMatchers(exclude);
-  const protectedMatchers = buildRouteMatchers(PROTECTED_ROUTE_PATTERNS);
-
-  const navigationOptions: any = {
-    cacheName: 'pages-cache',
-    expiration: {
-      maxEntries: 50,
-      maxAgeSeconds: 24 * 60 * 60,
+  const { cacheStrategies, workbox: workboxConfig, swDest, offline } = config;
+  const navigationStrategy = cacheStrategies.navigation || 'networkFirst';
+  const apiStrategy = cacheStrategies.api || 'networkOnly';
+  const runtimeCaching: any[] = [
+    {
+      urlPattern: createUrlPattern(config, { isNavigation: true }),
+      handler: STRATEGY_MAP[navigationStrategy],
+      options: {
+        cacheName: 'pages-cache',
+        plugins: [PRIVATE_RESPONSE_PLUGIN],
+        expiration: {
+          maxEntries: 50,
+          maxAgeSeconds: navigationStrategy === 'networkFirst' ? 30 * DAY_SECONDS : DAY_SECONDS,
+        },
+        ...getNetworkTimeout(navigationStrategy),
+        ...(offline ? { precacheFallback: { fallbackURL: getOfflineUrl(config) } } : {}),
+      },
     },
-    networkTimeoutSeconds: 3,
-  };
-
-  if (offline) {
-    navigationOptions.plugins = [
-      {
-        handlerDidError: async () => {
-          return caches.match(`/${pwaDir}/offline.html`);
+    {
+      urlPattern: createUrlPattern(config, { path: /\/_next\/static\/.*/i, isAsset: true }),
+      handler: STRATEGY_MAP[cacheStrategies.staticAssets || 'cacheFirst'],
+      options: {
+        cacheName: 'static-assets-cache',
+        expiration: {
+          maxEntries: 200,
+          maxAgeSeconds: 365 * DAY_SECONDS,
         },
       },
-    ];
-  }
-
-  runtimeCaching.push({
-    urlPattern: ({ request, url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, true) &&
-      request?.mode === 'navigate',
-    handler: STRATEGY_MAP[cacheStrategies.navigation || 'networkFirst'],
-    options: navigationOptions,
-  });
-
-  runtimeCaching.push({
-    urlPattern: ({ url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, false) &&
-      /\/_next\/static\/.*/i.test(getUrlPath(url)),
-    handler: STRATEGY_MAP[cacheStrategies.staticAssets || 'cacheFirst'],
-    options: {
-      cacheName: 'static-assets-cache',
-      expiration: {
-        maxEntries: 200,
-        maxAgeSeconds: 365 * 24 * 60 * 60,
+    },
+    {
+      urlPattern: createUrlPattern(config, { path: /\/_next\/data\/.*/i }),
+      handler: 'NetworkFirst',
+      options: {
+        cacheName: 'next-data-cache',
+        plugins: [PRIVATE_RESPONSE_PLUGIN],
+        expiration: {
+          maxEntries: 50,
+          maxAgeSeconds: 30 * DAY_SECONDS,
+        },
       },
     },
-  });
-
-  runtimeCaching.push({
-    urlPattern: ({ url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, false) &&
-      /\/_next\/data\/.*/i.test(getUrlPath(url)),
-    handler: 'NetworkFirst',
-    options: {
-      cacheName: 'next-data-cache',
-      expiration: {
-        maxEntries: 50,
-        maxAgeSeconds: 24 * 60 * 60,
+    {
+      urlPattern: createUrlPattern(config, {
+        path: /\.(?:jpg|jpeg|gif|png|svg|ico|webp|avif)$|\/_next\/image$/i,
+      }),
+      handler: STRATEGY_MAP[cacheStrategies.images || 'staleWhileRevalidate'],
+      options: {
+        cacheName: 'images-cache',
+        plugins: [PRIVATE_RESPONSE_PLUGIN],
+        expiration: {
+          maxEntries: 100,
+          maxAgeSeconds: 30 * DAY_SECONDS,
+        },
       },
     },
-  });
-
-  runtimeCaching.push({
-    urlPattern: ({ url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, false) &&
-      /\.(?:jpg|jpeg|gif|png|svg|ico|webp|avif)$/i.test(getUrlPath(url)),
-    handler: STRATEGY_MAP[cacheStrategies.images || 'staleWhileRevalidate'],
-    options: {
-      cacheName: 'images-cache',
-      expiration: {
-        maxEntries: 100,
-        maxAgeSeconds: 30 * 24 * 60 * 60,
+    {
+      urlPattern: createUrlPattern(config, {
+        path: /\.(?:woff|woff2|ttf|otf|eot)$/i,
+        isAsset: true,
+      }),
+      handler: 'CacheFirst',
+      options: {
+        cacheName: 'fonts-cache',
+        expiration: {
+          maxEntries: 20,
+          maxAgeSeconds: 365 * DAY_SECONDS,
+        },
       },
     },
-  });
-
-  runtimeCaching.push({
-    urlPattern: ({ url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, false) &&
-      /\.(?:woff|woff2|ttf|otf|eot)$/i.test(getUrlPath(url)),
-    handler: 'CacheFirst',
-    options: {
-      cacheName: 'fonts-cache',
-      expiration: {
-        maxEntries: 20,
-        maxAgeSeconds: 365 * 24 * 60 * 60,
+    {
+      urlPattern: createUrlPattern(config, { path: /\/api\/.*/i }),
+      handler: STRATEGY_MAP[apiStrategy],
+      options: {
+        cacheName: 'api-cache',
+        ...(apiStrategy !== 'networkOnly'
+          ? {
+              plugins: [PRIVATE_RESPONSE_PLUGIN],
+              expiration: {
+                maxEntries: 50,
+                maxAgeSeconds: 5 * 60,
+              },
+              ...getNetworkTimeout(apiStrategy),
+            }
+          : {}),
       },
     },
-  });
-
-  runtimeCaching.push({
-    urlPattern: ({ url }: any) =>
-      isCacheableRoute(getUrlPath(url), includeMatchers, excludeMatchers, protectedMatchers, false) &&
-      /\/api\/.*/i.test(getUrlPath(url)),
-    handler: STRATEGY_MAP[cacheStrategies.api || 'networkOnly'],
-    options: {
-      cacheName: 'api-cache',
-      ...(cacheStrategies.api && cacheStrategies.api !== 'networkOnly'
-        ? {
-            expiration: {
-              maxEntries: 50,
-              maxAgeSeconds: 5 * 60,
-            },
-            networkTimeoutSeconds: 3,
-          }
-        : {}),
-    },
-  });
+  ];
 
   const excludePatterns: Array<RegExp | string> = [
     /\.map$/,
@@ -171,6 +167,7 @@ export function buildWorkboxOptions(config: ResolvedConfig) {
     runtimeCaching,
     exclude: excludePatterns,
     navigationPreload: true,
+    importScripts: workboxConfig.importScripts,
   };
 
   if (workboxConfig.additionalManifestEntries) {
@@ -178,82 +175,65 @@ export function buildWorkboxOptions(config: ResolvedConfig) {
   }
 
   if (offline) {
-    options.offlineGoogleAnalytics = false;
-
     if (!options.additionalManifestEntries) {
       options.additionalManifestEntries = [];
     }
 
     options.additionalManifestEntries.push({
-      url: `/${pwaDir}/offline.html`,
+      url: getOfflineUrl(config),
       revision: Date.now().toString(),
     });
   }
   return options;
 }
 
-function isCacheableRoute(
-  pathname: string,
-  includeMatchers: Array<(value: string) => boolean>,
-  excludeMatchers: Array<(value: string) => boolean>,
-  protectedMatchers: Array<(value: string) => boolean>,
-  onlyForNavigation: boolean
-): boolean {
-  if (!pathname) return false;
-  if (protectedMatchers.some((matcher) => matcher(pathname))) {
-    return false;
-  }
-  if (onlyForNavigation && pathname === '/') {
-    return includeMatchers.length === 0;
-  }
-  if (excludeMatchers.some((matcher) => matcher(pathname))) {
-    return false;
-  }
-  if (includeMatchers.length === 0) {
-    return true;
-  }
-  return includeMatchers.some((matcher) => matcher(pathname));
+function getOfflineUrl({ basePath, pwaDir }: ResolvedConfig): string {
+  return `${basePath}/${pwaDir}/offline.html`;
 }
 
-function getUrlPath(urlValue: unknown): string {
-  if (!urlValue) return '';
-  if (typeof urlValue === 'string') {
-    return normalizeUrlPath(urlValue);
-  }
-
-  if (typeof urlValue === 'object' && urlValue !== null) {
-    const candidate = (urlValue as { pathname?: unknown; href?: unknown }).pathname;
-    if (typeof candidate === 'string') {
-      return normalizeUrlPath(candidate);
-    }
-    const href = (urlValue as { href?: unknown }).href;
-    if (typeof href === 'string') {
-      return normalizeUrlPath(href);
-    }
-  }
-
-  return '';
+function getNetworkTimeout(strategy: CacheStrategy): { networkTimeoutSeconds?: number } {
+  return strategy === 'networkFirst' ? { networkTimeoutSeconds: 3 } : {};
 }
 
-function normalizeUrlPath(url: string): string {
-  if (!url) {
-    return '';
-  }
-  try {
-    const parsed = new URL(url);
-    return parsed.pathname || '/';
-  } catch {
-    return url.split('?')[0] || '/';
-  }
+interface UrlPatternRule {
+  path?: RegExp;
+  isNavigation?: boolean;
+  isAsset?: boolean;
 }
 
-function buildRouteMatchers(patterns: RoutePattern[]): Array<(value: string) => boolean> {
-  return patterns.map(patternToMatcher);
+function createUrlPattern(
+  { basePath, include, exclude }: ResolvedConfig,
+  { path: rulePath, isNavigation = false, isAsset = false }: UrlPatternRule
+): (context: { url: URL | string; sameOrigin?: boolean; request?: { mode?: string } }) => boolean {
+  const body = `
+    var pathname = new URL(String(context.url), 'http://localhost').pathname;
+    var matches = function (patterns) {
+      return patterns.some(function (pattern) { return pattern.test(pathname); });
+    };
+    ${basePath ? getBasePathSource(basePath) : ''}
+    ${isNavigation ? "if (!context.request || context.request.mode !== 'navigate') return false;" : ''}
+    ${rulePath ? `if (!matches(${toSource([rulePath])})) return false;` : ''}
+    if (matches(${toSource(PROTECTED_ROUTE_PATTERNS)})) return false;
+    if (matches(${toSource(exclude)})) return false;
+    return ${isAsset || include.length === 0} || matches(${toSource(include)});
+  `;
+  return new Function('context', body) as ReturnType<typeof createUrlPattern>;
 }
 
-function patternToMatcher(pattern: RoutePattern): (value: string) => boolean {
-  const matcher = toRouteRegExp(pattern);
-  return (value: string) => matcher.test(value);
+function getBasePathSource(basePath: string): string {
+  const prefix = JSON.stringify(`${basePath}/`);
+  return `
+    if ((pathname + '/').indexOf(${prefix}) === 0) pathname = pathname.slice(${basePath.length}) || '/';
+    else if (context.sameOrigin !== false) return false;
+  `;
+}
+
+function toSource(patterns: RoutePattern[]): string {
+  const sources = patterns.map((pattern) => {
+    const { source, flags } = toRouteRegExp(pattern);
+    return String(new RegExp(source, flags.replace(/[gy]/g, '')));
+  });
+  return `[${sources.join(', ')}]`;
 }
 
 function toRouteRegExp(pattern: RoutePattern): RegExp {
@@ -337,22 +317,19 @@ function escapeRegExpChar(char: string): string {
   return /[\\^$.*+?()[\]{}|]/.test(char) ? `\\${char}` : char;
 }
 
-export function createSWWebpackPlugin(config: ResolvedConfig) {
+export function isServiceWorkerEnabled(config: ResolvedConfig): boolean {
   const isDev = process.env.NODE_ENV !== 'production';
-  const forceEnable = process.env.NEXT_PWA === '1';
+  return !isDev || !config.disableInDev || process.env.NEXT_PWA === '1';
+}
 
-  if (isDev && config.disableInDev && !forceEnable) {
+export function getServiceWorkerPath(config: ResolvedConfig): string {
+  return path.join(getPublicDir(config.projectRoot), config.swDest);
+}
+
+export function createSWWebpackPlugin(config: ResolvedConfig) {
+  if (!isServiceWorkerEnabled(config)) {
     return null;
   }
 
-  try {
-    const workboxOptions = buildWorkboxOptions(config);
-    return new GenerateSW(workboxOptions);
-  } catch (e) {
-    console.error(
-      '[next-pwa-auto] ' + String.fromCodePoint(0x274c) + ' Failed to load workbox-webpack-plugin:',
-      e
-    );
-    return null;
-  }
+  return new ServiceWorkerPlugin(getServiceWorkerPath(config), buildWorkboxOptions(config), config);
 }

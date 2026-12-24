@@ -1,4 +1,6 @@
 import { defineConfig } from 'tsup';
+import { esbuildRuntimePlugin } from './scripts/service-worker-runtime';
+
 export default defineConfig({
   entry: [
     'src/index.ts',
@@ -12,23 +14,8 @@ export default defineConfig({
   splitting: false,
   sourcemap: false,
   clean: true,
-  minify: 'terser',
-  terserOptions: {
-    compress: {
-      directives: false,
-    },
-  },
-  external: [
-    'next',
-    'next/script',
-    'webpack',
-    'workbox-webpack-plugin',
-    'sharp',
-    'chalk',
-    'commander',
-    'react',
-    'react-dom',
-  ],
+  external: ['next', 'next/script', 'webpack', 'sharp', 'chalk', 'commander', 'react', 'react-dom'],
+  esbuildPlugins: [esbuildRuntimePlugin],
   esbuildOptions(options) {
     options.jsx = 'automatic';
   },

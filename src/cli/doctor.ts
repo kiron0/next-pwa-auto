@@ -3,7 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { detectRouterType, isNextProject, readJsonFile, readPackageJson } from '../config';
 import { collectPWASetupChecks, type AutoFix, type SetupCheck } from './setup-checks';
+import { isGeneratedManifest } from '../manifest';
 import { injectPWAHead, updateNextConfig } from './init';
+import { findPwaDir } from './setup-discovery';
 
 interface DoctorOptions {
   fix?: boolean;
@@ -64,6 +66,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorSumm
       manifest: {
         hasManifestMessage: (manifestPath) => {
           const manifestName = path.basename(manifestPath);
+          if (isGeneratedManifest(manifestPath)) return `Found generated ${manifestName}`;
           return `User-defined ${manifestName} found - will be merged with auto-generated`;
         },
         missingManifestMessage:
@@ -101,7 +104,16 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorSumm
           ...rawPkg.devDependencies,
         };
 
-        if (allDeps['next-pwa-auto']) {
+        if (rawPkg.devDependencies?.['next-pwa-auto'] && !rawPkg.dependencies?.['next-pwa-auto']) {
+          checkList.push({
+            label: 'next-pwa-auto installed',
+            status: 'warn',
+            impact: 'warning',
+            message:
+              'Found in devDependencies. Move it to dependencies, because next start loads your config too',
+            fixCommands: ['npm install next-pwa-auto --save-prod'],
+          });
+        } else if (allDeps['next-pwa-auto']) {
           checkList.push({
             label: 'next-pwa-auto installed',
             status: 'pass',
@@ -217,7 +229,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorSumm
     );
     if (check.status !== 'pass' && check.fixCommands?.length) {
       for (const command of check.fixCommands) {
-        console.log(`  FIX|label=${encodeStableValue(check.label)}|command=${encodeStableValue(command)}`);
+        console.log(
+          `  FIX|label=${encodeStableValue(check.label)}|command=${encodeStableValue(command)}`
+        );
       }
     }
   }
@@ -283,10 +297,18 @@ function applyDoctorFixes(
       actions.push({ action: 'next-config', result: 'applied', detail: 'next.config updated' });
     } else if (result === 'already') {
       console.log(chalk.green(`  ${String.fromCodePoint(0x2705)} next.config already configured.`));
-      actions.push({ action: 'next-config', result: 'already', detail: 'next.config already configured' });
+      actions.push({
+        action: 'next-config',
+        result: 'already',
+        detail: 'next.config already configured',
+      });
     } else {
       console.log(chalk.red(`  ${String.fromCodePoint(0x274c)} Unable to auto-update next.config`));
-      actions.push({ action: 'next-config', result: 'failed', detail: 'unable to update next.config' });
+      actions.push({
+        action: 'next-config',
+        result: 'failed',
+        detail: 'unable to update next.config',
+      });
     }
   }
 
@@ -304,7 +326,9 @@ function applyDoctorFixes(
       console.log(chalk.green(`  ${String.fromCodePoint(0x2705)} <PWAHead /> already present.`));
       actions.push({ action, result: 'already', detail: 'PWAHead already present' });
     } else {
-      console.log(chalk.yellow(`  ${String.fromCodePoint(0x26a0, 0xfe0f)} Could not auto-insert <PWAHead />.`));
+      console.log(
+        chalk.yellow(`  ${String.fromCodePoint(0x26a0, 0xfe0f)} Could not auto-insert <PWAHead />.`)
+      );
       actions.push({ action, result: 'failed', detail: 'could not auto-insert PWAHead' });
     }
   } else if (pendingFixes.has('pwa-head-app') || pendingFixes.has('pwa-head-pages')) {
@@ -320,7 +344,9 @@ function applyDoctorFixes(
     if (cleanupStaleAssets(projectRoot)) {
       fixed += 1;
       console.log(
-        chalk.green(`  ${String.fromCodePoint(0x2705)} Cleared stale generated assets from public/_pwa.`)
+        chalk.green(
+          `  ${String.fromCodePoint(0x2705)} Cleared stale generated assets from public/_pwa.`
+        )
       );
       actions.push({
         action: 'stale-assets',
@@ -352,12 +378,13 @@ function isAutoFixNeeded(checks: SetupCheck[]): boolean {
 }
 
 function cleanupStaleAssets(projectRoot: string): boolean {
-  const pwaDir = path.join(projectRoot, 'public', '_pwa');
+  const pwaDir = findPwaDir(projectRoot);
   const staleTargets = [
     path.join(pwaDir, 'icons'),
     path.join(pwaDir, 'offline.html'),
     path.join(pwaDir, 'sw-register.js'),
     path.join(pwaDir, '.icon-manifest.json'),
+    path.join(pwaDir, '.icon-worker.cjs'),
   ];
 
   let removed = false;

@@ -1,0 +1,51 @@
+body {
+  margin: 0;
+  background: #f6f8f4;
+  color: #1c2a1f;
+  font:
+    17px/1.6 system-ui,
+    sans-serif;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+dl {
+  margin: 1.75rem 0;
+}
+
+dt {
+  padding-top: 0.9rem;
+  border-top: 1px solid #d5ddd2;
+  font-weight: 600;
+}
+
+dd {
+  margin: 0 0 0.9rem;
+  color: #4c5c50;
+}
+
+a {
+  color: #166534;
+  font-weight: 600;
+}
+
+button {
+  margin: 1rem 1.5rem 0;
+  padding: 0.6rem 1rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #166534;
+  color: #ffffff;
+  font: inherit;
+  cursor: pointer;
+}

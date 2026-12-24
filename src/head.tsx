@@ -16,15 +16,40 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+const BASE_PATH = process.env.NEXT_PWA_AUTO_BASE_PATH || '';
+const PWA_DIR = process.env.NEXT_PWA_AUTO_DIR || '_pwa';
+const THEME_COLOR = process.env.NEXT_PWA_AUTO_THEME_COLOR || '#000000';
+const IS_DISABLED = process.env.NEXT_PWA_AUTO_DISABLED === '1';
+const DEFAULT_MANIFEST =
+  process.env.NEXT_PWA_AUTO_NATIVE_MANIFEST === '1' ? null : `${BASE_PATH}/manifest.webmanifest`;
+const DEFAULT_SW_PATH = `${BASE_PATH}/sw.js`;
+
+function isOwnServiceWorker({ active, waiting, installing }: ServiceWorkerRegistration): boolean {
+  const scriptURL = (active ?? waiting ?? installing)?.scriptURL;
+  if (!scriptURL) return false;
+  const { pathname } = new URL(scriptURL, window.location.href);
+  return pathname === DEFAULT_SW_PATH || pathname === readStoredPath();
+}
+
+function readStoredPath(): string | null {
+  try {
+    return localStorage.getItem('next-pwa-auto:sw');
+  } catch {
+    return null;
+  }
+}
+
 function PWAHead({
-  manifest = '/manifest.webmanifest',
-  themeColor = '#000000',
-  swRegisterPath = '/_pwa/sw-register.js',
+  manifest,
+  themeColor = THEME_COLOR,
+  swRegisterPath = `${BASE_PATH}/${PWA_DIR}/sw-register.js`,
   enableSW,
   enableUpdateUI = false,
 }: PWAHeadProps = {}) {
   const isDev = process.env.NODE_ENV === 'development';
-  const shouldEnableSW = enableSW ?? !isDev;
+  const shouldEnableSW =
+    !IS_DISABLED && (enableSW ?? (!isDev || process.env.NEXT_PWA_AUTO_DEV === '1'));
+  const manifestHref = manifest ?? DEFAULT_MANIFEST;
   const { updateAvailable, update } = usePWAUpdate();
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -33,11 +58,16 @@ function PWAHead({
     if (!shouldEnableSW) {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistrations().then((registrations) => {
-          for (const registration of registrations) {
+          const stale = registrations.filter(isOwnServiceWorker);
+          for (const registration of stale) {
             registration.unregister();
           }
-          if (registrations.length > 0) {
-            console.log('[next-pwa-auto] ' + String.fromCodePoint(0x1f9f9) + ' Unregistered stale service workers in dev mode');
+          if (stale.length > 0) {
+            console.log(
+              '[next-pwa-auto] ' +
+                String.fromCodePoint(0x1f9f9) +
+                ' Unregistered stale service workers'
+            );
           }
         });
       }
@@ -55,6 +85,16 @@ function PWAHead({
       }
     };
   }, [shouldEnableSW, swRegisterPath]);
+
+  useEffect(() => {
+    if (IS_DISABLED || !manifestHref) return;
+    if (document.head.querySelector('link[rel="manifest"]')) return;
+    const link = document.createElement('link');
+    link.rel = 'manifest';
+    link.href = manifestHref;
+    document.head.appendChild(link);
+    return () => link.remove();
+  }, [manifestHref]);
 
   useEffect(() => {
     if (!enableUpdateUI) {
@@ -104,9 +144,11 @@ function PWAHead({
     }
   };
 
+  if (IS_DISABLED) return null;
+
   return (
     <>
-      <link rel="manifest" href={manifest} />
+      {manifestHref ? <link rel="manifest" href={manifestHref} /> : null}
       <meta name="theme-color" content={themeColor} />
       <meta name="apple-mobile-web-app-capable" content="yes" />
       <meta name="apple-mobile-web-app-status-bar-style" content="default" />

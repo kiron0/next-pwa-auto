@@ -2,9 +2,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getPublicDir } from '../config';
 import { findSourceIcon } from '../icons/utils';
+import { findNativeManifest } from '../manifest';
 import {
   APP_LAYOUT_PATH_HINT,
   findNextConfigFile,
+  findPwaDir,
+  findRegisteredWorker,
   findTopLevelAppLayout,
   findTopLevelPagesLayout,
   hasGeneratedPwaIcons,
@@ -30,8 +33,6 @@ export const PWA_SERVICE_WORKER_CANDIDATES = [
   path.join('public', '_pwa', 'sw.js'),
   path.join('.next', 'static', 'sw.js'),
   path.join('.next', 'static', 'chunks', 'sw.js'),
-  path.join('public', 'sw-register.js'),
-  path.join('public', '_pwa', 'sw-register.js'),
 ];
 export const SW_REGISTER_CANDIDATES = [
   path.join('public', 'sw-register.js'),
@@ -40,9 +41,11 @@ export const SW_REGISTER_CANDIDATES = [
 
 export function findServiceWorkerPath(projectRoot: string): string | null {
   return (
-    PWA_SERVICE_WORKER_CANDIDATES.map((candidate) => path.join(projectRoot, candidate)).find((swPath) =>
-      fs.existsSync(swPath)
-    ) || null
+    findRegisteredWorker(projectRoot) ||
+    PWA_SERVICE_WORKER_CANDIDATES.map((candidate) => path.join(projectRoot, candidate)).find(
+      (swPath) => fs.existsSync(swPath)
+    ) ||
+    null
   );
 }
 
@@ -126,15 +129,11 @@ function getCheck(checks: SetupCheck[], label: string): SetupCheck | undefined {
   return checks.find((check) => check.label === label);
 }
 
-function hasSwRegisterScript(projectRoot: string | undefined, checks: SetupCheck[] = []): boolean {
-  if (projectRoot) {
-    return SW_REGISTER_CANDIDATES.map((candidate) => path.join(projectRoot, candidate)).some(
-      (swRegisterPath) => fs.existsSync(swRegisterPath)
-    );
-  }
-
-  const swCheck = getCheck(checks, 'Service worker');
-  return Boolean(swCheck && swCheck.message.includes('sw-register.js'));
+function hasSwRegisterScript(projectRoot: string): boolean {
+  return [
+    path.join(findPwaDir(projectRoot), 'sw-register.js'),
+    ...SW_REGISTER_CANDIDATES.map((candidate) => path.join(projectRoot, candidate)),
+  ].some((candidate) => fs.existsSync(candidate));
 }
 
 export function canSkipIfConfigured(
@@ -147,7 +146,9 @@ export function canSkipIfConfigured(
     return false;
   }
 
-  const blockingWarnings = checks.filter((check) => !isAllowedMinorWarning(check) && check.status === 'warn');
+  const blockingWarnings = checks.filter(
+    (check) => !isAllowedMinorWarning(check) && check.status === 'warn'
+  );
   if (blockingWarnings.length > 0) {
     return false;
   }
@@ -166,7 +167,11 @@ export function canSkipIfConfigured(
     return false;
   }
 
-  if (!hasSwRegisterScript(projectRoot, checks)) {
+  if (getCheck(checks, 'Service worker')?.status !== 'pass') {
+    return false;
+  }
+
+  if (projectRoot && !hasSwRegisterScript(projectRoot)) {
     return false;
   }
 
@@ -270,10 +275,7 @@ function checkPWAHeadInPagesLayout(projectRoot: string, options?: HeadCheckOptio
   };
 }
 
-function checkPWAIcons(
-  projectRoot: string,
-  options: IconCheckOptions = {}
-): SetupCheck {
+function checkPWAIcons(projectRoot: string, options: IconCheckOptions = {}): SetupCheck {
   const publicDir = getPublicDir(projectRoot);
   const sourceIcon = findSourceIcon(publicDir);
 
@@ -292,27 +294,31 @@ function checkPWAIcons(
   const generatedIconsExists = hasGeneratedPwaIcons(projectRoot);
   const label = options.label || 'Icons';
   const missingIconMessage =
-    options.missingIconMessage ??
-    'No source icon found and generated icons were not found.';
+    options.missingIconMessage ?? 'No source icon found and generated icons were not found.';
   return {
     label,
     status: generatedIconsExists
       ? (options.generatedIconsStatus ?? 'pass')
       : (options.missingIconStatus ?? 'warn'),
     impact:
-      generatedIconsExists || statusIsPass(options.generatedIconsStatus)
-        ? 'optional'
-        : 'warning',
+      generatedIconsExists || statusIsPass(options.generatedIconsStatus) ? 'optional' : 'warning',
     message: generatedIconsExists
       ? (options.generatedIconsMessage ?? 'Generated PWA icons exist in public/_pwa/icons.')
       : missingIconMessage,
   };
 }
 
-function checkManifest(
-  projectRoot: string,
-  options: ManifestCheckOptions = {}
-): SetupCheck {
+function checkManifest(projectRoot: string, options: ManifestCheckOptions = {}): SetupCheck {
+  const nativeManifest = findNativeManifest(projectRoot);
+  if (nativeManifest) {
+    return {
+      label: 'Manifest',
+      status: 'pass',
+      impact: 'optional',
+      message: `Next.js serves ${nativeManifest}.`,
+    };
+  }
+
   const publicDir = getPublicDir(projectRoot);
   const manifestPath = PWA_MANIFEST_FILES.map((file) => path.join(publicDir, file)).find((p) =>
     fs.existsSync(p)
@@ -361,7 +367,7 @@ function checkServiceWorker(
     impact: 'warning',
     message:
       options.missingMessage ??
-      'Service worker not found after build. Verify webpack mode and withPWAAuto integration.',
+      'Service worker not found after build. Re-run next build with next-pwa-auto configured.',
     autoFix: 'stale-assets',
     fixCommands: ['npm run build'],
   };
@@ -371,12 +377,10 @@ function checkGeneratedAssets(
   projectRoot: string,
   options: SimpleCheckLabelOptions = {}
 ): SetupCheck {
-  const pwaDir = path.join(getPublicDir(projectRoot), '_pwa');
+  const pwaDir = findPwaDir(projectRoot);
   const hasIcons = fs.existsSync(path.join(pwaDir, 'icons'));
   const hasOffline = fs.existsSync(path.join(pwaDir, 'offline.html'));
-  const hasSwRegister = SW_REGISTER_CANDIDATES.map((candidate) =>
-    path.join(projectRoot, candidate)
-  ).some((candidatePath) => fs.existsSync(candidatePath));
+  const hasSwRegister = hasSwRegisterScript(projectRoot);
   const hasAnyArtifact = hasIcons || hasOffline || hasSwRegister;
 
   if (!hasAnyArtifact) {
@@ -407,9 +411,7 @@ function checkGeneratedAssets(
       label: options.label || 'Generated assets',
       status: 'pass',
       impact: 'optional',
-      message:
-        options.missingMessage ??
-        'Generated assets in public/_pwa look complete.',
+      message: options.missingMessage ?? 'Generated assets in public/_pwa look complete.',
     };
   }
 
@@ -425,11 +427,8 @@ function checkGeneratedAssets(
   };
 }
 
-function checkOfflinePage(
-  projectRoot: string,
-  options: SimpleCheckLabelOptions = {}
-): SetupCheck {
-  const offlinePagePath = path.join(getPublicDir(projectRoot), '_pwa', 'offline.html');
+function checkOfflinePage(projectRoot: string, options: SimpleCheckLabelOptions = {}): SetupCheck {
+  const offlinePagePath = path.join(findPwaDir(projectRoot), 'offline.html');
   if (fs.existsSync(offlinePagePath)) {
     return {
       label: options.label || 'Offline page',

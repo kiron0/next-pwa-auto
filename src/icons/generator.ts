@@ -3,6 +3,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { formatAppName, getPublicDir, getPwaOutputDir } from '../config';
 import { ManifestIcon, ResolvedConfig } from '../types';
+import { escapeMarkup } from '../utils';
 import { ensureDir, findSourceIcon } from './utils';
 
 const MASKABLE_PADDING_RATIO = 0.1;
@@ -16,6 +17,7 @@ export async function generateIcons(config: ResolvedConfig): Promise<IconGenerat
   const publicDir = getPublicDir(config.projectRoot);
   const pwaDir = getPwaOutputDir(config);
   const iconsDir = path.join(pwaDir, 'icons');
+  const iconsUrl = `${config.basePath}/${config.pwaDir}/icons`;
   const iconSizes = config.icons.sizes;
   const maskableSizes = getMaskableSizes(iconSizes, config.icons.maskable);
   const forceRegenerateIcons = process.env.NEXT_PWA_AUTO_FORCE_ICON_REGEN === '1';
@@ -63,7 +65,7 @@ export async function generateIcons(config: ResolvedConfig): Promise<IconGenerat
   }
 
   const icons: ManifestIcon[] = [];
-  await generateIconSet(icons, sourceBuffer, '', iconSizes, maskableSizes, iconsDir, config.pwaDir);
+  await generateIconSet(icons, sourceBuffer, '', iconSizes, maskableSizes, iconsDir, iconsUrl);
 
   for (const variant of variantBuffers) {
     await generateIconSet(
@@ -73,7 +75,7 @@ export async function generateIcons(config: ResolvedConfig): Promise<IconGenerat
       iconSizes,
       maskableSizes,
       iconsDir,
-      config.pwaDir
+      iconsUrl
     );
   }
 
@@ -100,12 +102,12 @@ async function generateIconSet(
   iconSizes: number[],
   maskableSizes: number[],
   iconsDir: string,
-  pwaDir: string
+  iconsUrl: string
 ): Promise<void> {
   for (const size of iconSizes) {
     const filename = `icon-${size}x${size}${filenameSuffix}.png`;
     const outputPath = path.join(iconsDir, filename);
-    const relativePath = `/${pwaDir}/icons/${filename}`;
+    const relativePath = `${iconsUrl}/${filename}`;
 
     await sharp(sourceBuffer)
       .resize(size, size, {
@@ -126,7 +128,7 @@ async function generateIconSet(
   for (const size of maskableSizes) {
     const filename = `icon-${size}x${size}-maskable${filenameSuffix}.png`;
     const outputPath = path.join(iconsDir, filename);
-    const relativePath = `/${pwaDir}/icons/${filename}`;
+    const relativePath = `${iconsUrl}/${filename}`;
     const padding = Math.round(size * MASKABLE_PADDING_RATIO);
     const innerSize = size - padding * 2;
     const innerImage = await sharp(sourceBuffer)
@@ -234,7 +236,7 @@ async function generatePlaceholderIcon(
 ): Promise<Buffer> {
   const initials = getInitials(appName);
   const fontSize = Math.round(size * 0.38);
-  const color = bgColor.startsWith('#') ? bgColor : '#1a1a2e';
+  const color = /^#[\da-f]{3,8}$/i.test(bgColor) ? bgColor : '#1a1a2e';
   const svg = `
     <svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
       <rect width="${size}" height="${size}" rx="${Math.round(size * 0.15)}" fill="${color}"/>
@@ -248,7 +250,7 @@ async function generatePlaceholderIcon(
         font-size="${fontSize}"
         fill="white"
         letter-spacing="${Math.round(fontSize * 0.05)}"
-      >${initials}</text>
+      >${escapeMarkup(initials)}</text>
     </svg>
   `.trim();
 
