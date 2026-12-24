@@ -208,9 +208,7 @@ describe('doctor command', () => {
 
     const out = logs.join('\n');
     expect(out).toContain('Source icon');
-    expect(out).toContain(
-      'No source icon found and generated icons were not found.'
-    );
+    expect(out).toContain('No source icon found and generated icons were not found.');
   });
 
   it('uses final build-time warnings when artifacts already exist', async () => {
@@ -250,7 +248,7 @@ describe('doctor command', () => {
 
     const out = logs.join('\n');
     expect(out).toContain(
-      'Service worker not found after build. Verify webpack mode and withPWAAuto integration.'
+      'Service worker not found after build. Re-run next build with next-pwa-auto configured.'
     );
   });
 
@@ -292,11 +290,11 @@ describe('doctor command', () => {
     const out = logs.join('\n');
     expect(out).toMatch(/Found \.next[\\/]static[\\/]sw\.js\./);
     expect(out).not.toContain(
-      'Service worker not found after build. Verify webpack mode and withPWAAuto integration.'
+      'Service worker not found after build. Re-run next build with next-pwa-auto configured.'
     );
   });
 
-  it('passes service worker check when sw-register.js exists', async () => {
+  it('warns when only sw-register.js exists', async () => {
     writeFileSync(
       path.join(projectRoot, 'package.json'),
       JSON.stringify(
@@ -319,7 +317,10 @@ describe('doctor command', () => {
     );
 
     mkdirSync(path.join(projectRoot, 'public', '_pwa'), { recursive: true });
-    writeFileSync(path.join(projectRoot, 'public', '_pwa', 'sw-register.js'), 'console.log("sw register");');
+    writeFileSync(
+      path.join(projectRoot, 'public', '_pwa', 'sw-register.js'),
+      'console.log("sw register");'
+    );
 
     mkdirSync(path.join(projectRoot, 'app'), { recursive: true });
     writeFileSync(
@@ -330,9 +331,8 @@ describe('doctor command', () => {
     await runDoctor();
 
     const out = logs.join('\n');
-    expect(out).toMatch(/Found public[\\\/]_pwa[\\\/]sw-register\.js\./);
-    expect(out).not.toContain(
-      'Service worker not found after build. Verify webpack mode and withPWAAuto integration.'
+    expect(out).toContain(
+      'Service worker not found after build. Re-run next build with next-pwa-auto configured.'
     );
   });
 
@@ -387,10 +387,7 @@ describe('doctor command', () => {
       )
     );
     writeFileSync(path.join(projectRoot, 'package-lock.json'), '{}');
-    writeFileSync(
-      nextConfigPath,
-      "const nextConfig = {};\nmodule.exports = nextConfig;"
-    );
+    writeFileSync(nextConfigPath, 'const nextConfig = {};\nmodule.exports = nextConfig;');
     mkdirSync(path.join(projectRoot, 'app'), { recursive: true });
     writeFileSync(
       path.join(projectRoot, 'app', 'layout.tsx'),
@@ -431,7 +428,10 @@ describe('doctor command', () => {
       )
     );
     writeFileSync(path.join(projectRoot, 'package-lock.json'), '{}');
-    writeFileSync(path.join(projectRoot, 'next.config.mjs'), 'const nextConfig = {};\nexport default nextConfig;\n');
+    writeFileSync(
+      path.join(projectRoot, 'next.config.mjs'),
+      'const nextConfig = {};\nexport default nextConfig;\n'
+    );
     mkdirSync(path.join(projectRoot, 'app'), { recursive: true });
     writeFileSync(
       path.join(projectRoot, 'app', 'layout.tsx'),
@@ -488,5 +488,3 @@ describe('doctor command', () => {
     expect(summary.failCount).toBeGreaterThanOrEqual(0);
   });
 });
-
-

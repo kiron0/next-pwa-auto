@@ -1,2 +1,3 @@
 export { generateManifest } from './generator';
-export { writeManifest } from './writer';
+export { findNativeManifest } from './native';
+export { isGeneratedManifest, removeGeneratedManifest, writeManifest } from './writer';

@@ -110,11 +110,16 @@ describe('withPWAAuto plugin', () => {
       process.argv = originalArgv;
     }
   });
-  it('returns identity function when disabled', () => {
-    const wrapper = withPWAAuto({ disable: true });
-    const nextConfig = { reactStrictMode: true };
-    const result = wrapper(nextConfig);
-    expect(result).toBe(nextConfig);
+  it('only tells the head component when disabled', () => {
+    const previousValue = process.env.NEXT_PWA_AUTO_DISABLED;
+    const result = withPWAAuto({ disable: true })({ reactStrictMode: true });
+    delete process.env.NEXT_PWA_AUTO_DISABLED;
+    if (previousValue) process.env.NEXT_PWA_AUTO_DISABLED = previousValue;
+    expect(result).toEqual({
+      reactStrictMode: true,
+      env: { NEXT_PWA_AUTO_DISABLED: '1' },
+      transpilePackages: ['next-pwa-auto'],
+    });
   });
   it('preserves existing next.config properties', () => {
     const wrapper = withPWAAuto();

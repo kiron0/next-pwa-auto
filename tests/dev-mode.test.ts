@@ -21,10 +21,8 @@ describe('dev mode behavior', () => {
       expect(script).toContain('skipWaiting: function()');
       expect(script).toContain("postMessage({ type: 'SKIP_WAITING' })");
     });
-    it('includes controller change dedup guard', () => {
-      const script = getSWRegisterScript();
-      expect(script).toContain('var refreshing = false');
-      expect(script).toContain('if (refreshing) return');
+    it('ignores failed update checks', () => {
+      expect(getSWRegisterScript()).toContain('registration.update().catch(');
     });
     it('checks for waiting worker before skipWaiting', () => {
       const script = getSWRegisterScript();
@@ -34,9 +32,17 @@ describe('dev mode behavior', () => {
   describe('PWAHead dev mode auto-unregister', () => {
     let mockGetRegistrations: ReturnType<typeof vi.fn>;
     let mockUnregister: ReturnType<typeof vi.fn>;
+    let mockOtherUnregister: ReturnType<typeof vi.fn>;
     beforeEach(() => {
       mockUnregister = vi.fn().mockResolvedValue(true);
-      mockGetRegistrations = vi.fn().mockResolvedValue([{ unregister: mockUnregister }]);
+      mockOtherUnregister = vi.fn().mockResolvedValue(true);
+      mockGetRegistrations = vi.fn().mockResolvedValue([
+        { unregister: mockUnregister, active: { scriptURL: 'http://localhost/sw.js' } },
+        {
+          unregister: mockOtherUnregister,
+          active: { scriptURL: 'http://localhost/mockServiceWorker.js' },
+        },
+      ]);
       Object.defineProperty(navigator, 'serviceWorker', {
         value: {
           getRegistrations: mockGetRegistrations,
@@ -70,6 +76,7 @@ describe('dev mode behavior', () => {
       render(React.createElement(PWAHead));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(mockUnregister).toHaveBeenCalled();
+      expect(mockOtherUnregister).not.toHaveBeenCalled();
       cleanup();
       process.env.NODE_ENV = originalEnv;
     });
@@ -112,4 +119,3 @@ describe('dev mode behavior', () => {
     });
   });
 });
-

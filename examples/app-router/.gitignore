@@ -1,0 +1,7 @@
+node_modules/
+.next/
+next-env.d.ts
+public/_pwa/
+public/favicon.ico
+public/manifest.webmanifest
+public/sw.js

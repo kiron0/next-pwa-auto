@@ -108,7 +108,7 @@ describe('init command', () => {
     await runInit({ skip: true, force: true });
 
     expect(readCommandLog()).toEqual([
-      'bun add -d next-pwa-auto',
+      'bun add next-pwa-auto',
       'bun run build',
       'npx next-pwa-auto doctor',
     ]);
@@ -469,7 +469,8 @@ describe('init command', () => {
     );
     mkdirSync(path.join(projectRoot, 'app'), { recursive: true });
     const layoutPath = path.join(projectRoot, 'app', 'layout.tsx');
-    const originalLayout = 'export default function RootLayout({ children }) { return <html><head></head><body>{children}</body></html> }';
+    const originalLayout =
+      'export default function RootLayout({ children }) { return <html><head></head><body>{children}</body></html> }';
     writeFileSync(layoutPath, originalLayout);
 
     const logs: string[] = [];
@@ -543,7 +544,7 @@ describe('init command', () => {
     expect(readCommandLog()).toEqual([]);
   });
 
-  it('removes import type NextConfig from config when already configured', async () => {
+  it('keeps the NextConfig type when already configured', async () => {
     writeFileSync(
       path.join(projectRoot, 'package.json'),
       JSON.stringify(
@@ -584,8 +585,8 @@ describe('init command', () => {
     await runInit({ skip: true, force: true });
 
     const config = readFileSync(path.join(projectRoot, 'next.config.ts'), 'utf-8');
-    expect(config).not.toContain("import type { NextConfig } from 'next';");
-    expect(config).not.toContain(': NextConfig');
+    expect(config).toContain("import type { NextConfig } from 'next';");
+    expect(config).toContain('const nextConfig: NextConfig = {');
     expect(config).toContain('export default withPWAAuto()(nextConfig);');
   });
 
@@ -620,11 +621,9 @@ describe('init command', () => {
     await runInit({ skip: true, force: true });
 
     expect(readCommandLog()).toEqual([
-      'npm install -D next-pwa-auto',
+      'npm install next-pwa-auto',
       'npm run build',
       'npx next-pwa-auto doctor',
     ]);
   });
 });
-
-

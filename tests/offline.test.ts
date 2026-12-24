@@ -44,7 +44,7 @@ describe('offline fallback', () => {
     const config = resolveConfig({ offline: true });
     const result = generateOfflinePage(config);
     const html = fs.readFileSync(result!, 'utf-8');
-    expect(html).toContain('<title>Offline — offline-test</title>');
+    expect(html).toContain('<title>Offline — Offline Test</title>');
   });
   it('includes dark mode support', () => {
     const config = resolveConfig({ offline: true });

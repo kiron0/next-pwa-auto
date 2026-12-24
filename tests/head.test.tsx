@@ -85,4 +85,3 @@ describe('PWAHead component', () => {
     ).not.toThrow();
   });
 });
-

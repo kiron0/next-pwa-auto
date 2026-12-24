@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { getPwaOutputDir } from '../config';
+import { formatAppName, getPwaOutputDir } from '../config';
 import { ensureDir } from '../icons/utils';
 import { ResolvedConfig } from '../types';
+import { escapeMarkup } from '../utils';
 
 export function generateOfflinePage(config: ResolvedConfig): string | null {
   if (!config.offline) return null;
@@ -26,7 +27,9 @@ export function generateOfflinePage(config: ResolvedConfig): string | null {
   ensureDir(pwaDir);
 
   const outputPath = path.join(pwaDir, 'offline.html');
-  const appName = config.packageInfo.name || 'App';
+  const appName = escapeMarkup(
+    config.manifest.name || formatAppName(config.packageInfo.name) || 'App'
+  );
 
   const html = `<!DOCTYPE html>
 <html lang="en">

@@ -38,7 +38,9 @@ describe('interactive init', () => {
       const commandPath = path.join(commandDir, isWindows ? `${name}.cmd` : name);
       const script = isWindows
         ? shouldLog
-          ? ['@echo off', `echo ${name} %*>>"${commandLog.replace(/"/g, '""')}"`, 'exit /b 0'].join('\r\n')
+          ? ['@echo off', `echo ${name} %*>>"${commandLog.replace(/"/g, '""')}"`, 'exit /b 0'].join(
+              '\r\n'
+            )
           : ['@echo off', 'exit /b 0'].join('\r\n')
         : shouldLog
           ? ['#!/bin/sh', `printf '${name} %s\\n' "$*" >> "${commandLog}"`, 'exit 0'].join('\n')
@@ -237,10 +239,12 @@ describe('interactive init', () => {
     vi.mocked(prompts.isCancel).mockReturnValue(false);
 
     const selectCalls: Array<Array<{ value: string }>> = [];
-    vi.mocked(prompts.select).mockImplementation(({ options }: { options: Array<{ value: string }> }) => {
-      selectCalls.push(options);
-      return Promise.resolve('icon.png');
-    });
+    vi.mocked(prompts.select).mockImplementation(
+      ({ options }: { options: Array<{ value: string }> }) => {
+        selectCalls.push(options);
+        return Promise.resolve('icon.png');
+      }
+    );
 
     writeFileSync(
       path.join(projectRoot, 'package.json'),
@@ -363,7 +367,9 @@ describe('interactive init', () => {
     const output = logs.join('\n');
     expect(output).toMatch(/Detected existing <PWAHead \/> in app[\\/]layout\.tsx\./);
     expect(
-      vi.mocked(prompts.confirm).mock.calls.find((call) => call[0].message === 'Add <PWAHead /> to your root layout?')
+      vi
+        .mocked(prompts.confirm)
+        .mock.calls.find((call) => call[0].message === 'Add <PWAHead /> to your root layout?')
     ).toBeUndefined();
     expect(output).toContain('next-pwa-auto already configured in next.config');
   });
@@ -482,5 +488,3 @@ describe('interactive init', () => {
     expect(readCommandLog()).toEqual([]);
   });
 });
-
-

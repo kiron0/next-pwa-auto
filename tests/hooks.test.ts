@@ -89,4 +89,3 @@ describe('usePWAUpdate hook', () => {
     );
   });
 });
-

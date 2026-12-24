@@ -241,9 +241,9 @@ describe('config', () => {
 
       const readonlyPreset = resolveConfig({ preset: 'readonly' });
       expect(readonlyPreset.preset).toBe('readonly');
-      expect(readonlyPreset.cacheStrategies.navigation).toBe('cacheOnly');
-      expect(readonlyPreset.cacheStrategies.staticAssets).toBe('cacheOnly');
-      expect(readonlyPreset.cacheStrategies.images).toBe('cacheOnly');
+      expect(readonlyPreset.cacheStrategies.navigation).toBe('cacheFirst');
+      expect(readonlyPreset.cacheStrategies.staticAssets).toBe('cacheFirst');
+      expect(readonlyPreset.cacheStrategies.images).toBe('cacheFirst');
       expect(readonlyPreset.cacheStrategies.api).toBe('networkOnly');
 
       const offlineFirstPreset = resolveConfig({ preset: 'offline-first' });

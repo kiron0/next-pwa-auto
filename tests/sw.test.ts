@@ -72,7 +72,9 @@ describe('service worker', () => {
         include: ['/public/*'],
       });
       const options = buildWorkboxOptions(config);
-      const navigationRule = options.runtimeCaching.find((r: any) => r.options.cacheName === 'pages-cache');
+      const navigationRule = options.runtimeCaching.find(
+        (r: any) => r.options.cacheName === 'pages-cache'
+      );
       expect(
         navigationRule.urlPattern({
           request: { mode: 'navigate' },
@@ -111,7 +113,9 @@ describe('service worker', () => {
         include: ['/docs/**'],
       });
       const options = buildWorkboxOptions(config);
-      const navigationRule = options.runtimeCaching.find((r: any) => r.options.cacheName === 'pages-cache');
+      const navigationRule = options.runtimeCaching.find(
+        (r: any) => r.options.cacheName === 'pages-cache'
+      );
       expect(
         navigationRule.urlPattern({
           request: { mode: 'navigate' },
@@ -124,7 +128,9 @@ describe('service worker', () => {
         include: ['^/products/[0-9]+$'],
       });
       const options = buildWorkboxOptions(config);
-      const navigationRule = options.runtimeCaching.find((r: any) => r.options.cacheName === 'pages-cache');
+      const navigationRule = options.runtimeCaching.find(
+        (r: any) => r.options.cacheName === 'pages-cache'
+      );
       expect(
         navigationRule.urlPattern({
           request: { mode: 'navigate' },
@@ -143,7 +149,9 @@ describe('service worker', () => {
         include: ['/**'],
       });
       const options = buildWorkboxOptions(config);
-      const navigationRule = options.runtimeCaching.find((r: any) => r.options.cacheName === 'pages-cache');
+      const navigationRule = options.runtimeCaching.find(
+        (r: any) => r.options.cacheName === 'pages-cache'
+      );
       const apiRule = options.runtimeCaching.find((r: any) => r.options.cacheName === 'api-cache');
 
       expect(
@@ -201,7 +209,7 @@ describe('service worker', () => {
     });
   });
   describe('createSWWebpackPlugin', () => {
-    it('returns a GenerateSW plugin instance in production', () => {
+    it('returns a plugin instance in production', () => {
       const originalEnv = process.env.NODE_ENV;
       process.env.NODE_ENV = 'production';
       const config = resolveConfig();

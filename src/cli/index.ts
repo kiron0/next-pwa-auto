@@ -30,9 +30,7 @@ process.once('SIGTERM', () => {
 
 const cliVersion = typeof packageJson.version === 'string' ? packageJson.version : '0.0.0';
 const cliDescription =
-  typeof packageJson.description === 'string'
-    ? packageJson.description
-    : 'next-pwa-auto CLI';
+  typeof packageJson.description === 'string' ? packageJson.description : 'next-pwa-auto CLI';
 
 program.name('next-pwa-auto').description(cliDescription).version(cliVersion);
 program
@@ -52,24 +50,26 @@ program
   .option('--check', 'Dry run: print what init would change without mutating files')
   .option('--quiet', 'Reduce output in check mode')
   .option('--force', 'Force reconfigure when init would otherwise skip because already configured')
-  .action(async (options: { skip?: boolean; check?: boolean; quiet?: boolean; force?: boolean }) => {
-    const result = await runInit({
-      skip: options.skip === true,
-      check: options.check === true,
-      quiet: options.quiet === true,
-      force: options.force === true,
-    });
-    if (result.hasBlockingIssues) {
-      process.exitCode = 1;
+  .action(
+    async (options: { skip?: boolean; check?: boolean; quiet?: boolean; force?: boolean }) => {
+      const result = await runInit({
+        skip: options.skip === true,
+        check: options.check === true,
+        quiet: options.quiet === true,
+        force: options.force === true,
+      });
+      if (result.hasBlockingIssues) {
+        process.exitCode = 1;
+      }
     }
-  });
+  );
 
 async function main(): Promise<void> {
   try {
     await program.parseAsync(process.argv);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(chalk.red('  ?'), chalk.red(message));
+    console.error(chalk.red(`  ${String.fromCodePoint(0x2717)}`), chalk.red(message));
     process.exitCode = 1;
     return;
   }

@@ -3,14 +3,16 @@ import { ManifestIcon, ResolvedConfig, WebAppManifest } from '../types';
 
 export function generateManifest(config: ResolvedConfig, icons: ManifestIcon[]): WebAppManifest {
   const appName = formatAppName(config.packageInfo.name);
-  const categories = [...new Set((config.packageInfo.keywords || []).map((keyword) => keyword.toLowerCase()))];
+  const categories = [
+    ...new Set((config.packageInfo.keywords || []).map((keyword) => keyword.toLowerCase())),
+  ];
   const manifestId = `/${formatManifestPackageId(config.packageInfo.name) || 'app'}`;
 
   const baseManifest: WebAppManifest = {
     name: appName,
     short_name: appName.length > 12 ? appName.substring(0, 12) : appName,
     description: config.packageInfo.description || `${appName} - Progressive Web App`,
-    start_url: '/',
+    start_url: config.basePath ? `${config.basePath}${config.trailingSlash ? '/' : ''}` : '/',
     display: 'standalone',
     background_color: '#ffffff',
     theme_color: '#000000',

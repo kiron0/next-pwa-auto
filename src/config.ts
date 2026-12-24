@@ -1,8 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  CACHE_STRATEGIES,
   CachePreset,
+  CacheStrategyConfig,
   IconPipelineConfig,
+  NextConfig,
   PackageInfo,
   PWAAutoConfig,
   ResolvedConfig,
@@ -28,11 +31,11 @@ const CACHE_PRESETS: Record<CachePreset, Record<string, any>> = {
     navigation: 'networkFirst',
   },
   readonly: {
-    navigation: 'cacheOnly',
-    staticAssets: 'cacheOnly',
-    images: 'cacheOnly',
+    navigation: 'cacheFirst',
+    staticAssets: 'cacheFirst',
+    images: 'cacheFirst',
     api: 'networkOnly',
-    fonts: 'cacheOnly',
+    fonts: 'cacheFirst',
   },
   'offline-first': {
     navigation: 'networkFirst',
@@ -42,6 +45,8 @@ const CACHE_PRESETS: Record<CachePreset, Record<string, any>> = {
     fonts: 'cacheFirst',
   },
 };
+
+export const CACHE_PRESET_NAMES = Object.keys(CACHE_PRESETS) as CachePreset[];
 
 const DEFAULTS: Omit<ResolvedConfig, 'projectRoot' | 'routerType' | 'packageInfo'> = {
   disable: false,
@@ -66,6 +71,7 @@ const DEFAULTS: Omit<ResolvedConfig, 'projectRoot' | 'routerType' | 'packageInfo
     images: 'staleWhileRevalidate',
     api: 'networkOnly',
   },
+  cacheOnNavigation: true,
   include: [],
   exclude: [],
   preset: 'default',
@@ -73,6 +79,8 @@ const DEFAULTS: Omit<ResolvedConfig, 'projectRoot' | 'routerType' | 'packageInfo
   disableInDev: true,
   swDest: 'sw.js',
   scope: '/',
+  basePath: '',
+  trailingSlash: false,
 };
 
 export function resolveConfig(userConfig: PWAAutoConfig = {}): ResolvedConfig {
@@ -85,7 +93,7 @@ export function resolveConfig(userConfig: PWAAutoConfig = {}): ResolvedConfig {
   return {
     disable: userConfig.disable ?? DEFAULTS.disable,
     offline: userConfig.offline ?? DEFAULTS.offline,
-    icon: cliIcon ? cliIcon : userConfig.icon ?? DEFAULTS.icon,
+    icon: cliIcon ? cliIcon : (userConfig.icon ?? DEFAULTS.icon),
     icons: resolveIconPipeline(userConfig.icons, DEFAULTS.icons),
     skipGeneratedIcons: userConfig.skipGeneratedIcons ?? DEFAULTS.skipGeneratedIcons,
     manifest: { ...DEFAULTS.manifest, ...userConfig.manifest },
@@ -93,8 +101,9 @@ export function resolveConfig(userConfig: PWAAutoConfig = {}): ResolvedConfig {
     cacheStrategies: {
       ...DEFAULTS.cacheStrategies,
       ...(resolvedPreset ? CACHE_PRESETS[resolvedPreset] : {}),
-      ...userConfig.cacheStrategies,
+      ...getValidStrategies(userConfig.cacheStrategies),
     },
+    cacheOnNavigation: userConfig.cacheOnNavigation ?? DEFAULTS.cacheOnNavigation,
     preset: resolvedPreset ?? DEFAULTS.preset,
     include: [...(userConfig.include ?? DEFAULTS.include)],
     exclude: [...(userConfig.exclude ?? DEFAULTS.exclude)],
@@ -102,9 +111,24 @@ export function resolveConfig(userConfig: PWAAutoConfig = {}): ResolvedConfig {
     disableInDev: userConfig.disableInDev ?? DEFAULTS.disableInDev,
     swDest: userConfig.swDest ?? DEFAULTS.swDest,
     scope: userConfig.scope ?? DEFAULTS.scope,
+    basePath: DEFAULTS.basePath,
+    trailingSlash: DEFAULTS.trailingSlash,
     projectRoot,
     routerType,
     packageInfo,
+  };
+}
+
+export function applyBasePath(config: ResolvedConfig, nextConfig: NextConfig): ResolvedConfig {
+  const basePath: string = nextConfig.basePath || '';
+  if (!basePath || config.basePath === basePath) return config;
+
+  const isPrefixed = `${config.scope}/`.startsWith(`${basePath}/`);
+  return {
+    ...config,
+    basePath,
+    trailingSlash: Boolean(nextConfig.trailingSlash),
+    scope: isPrefixed ? config.scope : `${basePath}${config.scope === '/' ? '' : config.scope}`,
   };
 }
 
@@ -143,15 +167,14 @@ function normalizeThemeVariants(
   }
 
   return themeVariants
-    .filter(
-      (variant): variant is { name: string; themeColor: string } =>
-        Boolean(
-          variant &&
-            typeof variant.name === 'string' &&
-            variant.name.trim() &&
-            typeof variant.themeColor === 'string' &&
-            variant.themeColor.trim()
-        )
+    .filter((variant): variant is { name: string; themeColor: string } =>
+      Boolean(
+        variant &&
+        typeof variant.name === 'string' &&
+        variant.name.trim() &&
+        typeof variant.themeColor === 'string' &&
+        variant.themeColor.trim()
+      )
     )
     .map((variant) => ({
       name: variant.name.trim(),
@@ -182,6 +205,12 @@ export function readPackageJson(projectRoot: string): PackageInfo {
   } catch {
     return fallback;
   }
+}
+
+function getValidStrategies(strategies: CacheStrategyConfig = {}): CacheStrategyConfig {
+  return Object.fromEntries(
+    Object.entries(strategies).filter(([, strategy]) => CACHE_STRATEGIES.includes(strategy))
+  );
 }
 
 function getPreset(preset?: string): CachePreset | null {
